@@ -1698,4 +1698,243 @@ Sure! Here is the meeting summary you requested (PREAMBLE_SHOULD_BE_DROPPED):
             "Persisted note must not contradict itself: {note}"
         );
     }
+
+    #[test]
+    fn diarization_succeeds_with_polluted_python_env_and_finds_two_speakers() {
+        let fixture = crate::whisper::default_whisper_base_dir()
+            .join("fixtures")
+            .join("two_speakers_16k.wav");
+        let py = PathBuf::from(crate::diarize::default_diarization_python_path());
+        let model = PathBuf::from(crate::diarize::default_diarization_model_path());
+        let wbin = PathBuf::from(crate::whisper::default_whisper_binary_path());
+        if !fixture.is_file() || !py.is_file() || !model.is_file() || !wbin.is_file() {
+            return;
+        }
+
+        // Pollute parent environment with bogus PYTHONHOME/PYTHONPATH/PYTHONSTARTUP/VIRTUAL_ENV
+        struct EnvRestore(Vec<(&'static str, Option<String>)>);
+        impl Drop for EnvRestore {
+            fn drop(&mut self) {
+                for (k, v) in &self.0 {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+        let keys = ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "VIRTUAL_ENV"];
+        let _restore = EnvRestore(keys.iter().map(|&k| (k, std::env::var(k).ok())).collect());
+        std::env::set_var("PYTHONHOME", "/nonexistent/bogus/pythonhome");
+        std::env::set_var("PYTHONPATH", "/nonexistent/bogus/pythonpath");
+        std::env::set_var("PYTHONSTARTUP", "/nonexistent/bogus/startup.py");
+        std::env::set_var("VIRTUAL_ENV", "/nonexistent/bogus/venv");
+
+        // 1. Readiness probe must still report ready using the sanitized child environment
+        let readiness = crate::diarize::check_diarization_readiness(
+            &py.to_string_lossy(),
+            &model.to_string_lossy(),
+            0.75,
+        );
+        assert_eq!(
+            readiness.status, "ready",
+            "Readiness probe failed under polluted env: {}",
+            readiness.message
+        );
+
+        // 2. Real import + diarization on two_speakers_16k.wav must still succeed with 2 speakers
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        let resp = ctrl.handle_request(IpcRequest {
+            id: 95,
+            cmd: "import_audio_file".into(),
+            payload: json!({ "path": fixture.to_string_lossy() }),
+        });
+        assert!(
+            resp.ok,
+            "Import failed under polluted env: {:?}",
+            resp.error
+        );
+        let m = &ctrl.data.meetings[0];
+        assert!(m.diarized, "Diarization must succeed under polluted env");
+        let speakers: std::collections::HashSet<&str> =
+            m.segments.iter().map(|s| s.speaker_name.as_str()).collect();
+        assert_eq!(
+            speakers.len(),
+            2,
+            "Expected 2 real speakers under polluted env, got {:?}",
+            speakers
+        );
+    }
+
+    #[test]
+    fn user_visible_helper_error_is_concise_and_strips_python_tracebacks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw_python_dump = "\
+Python path configuration:
+  PYTHONHOME = '/bogus/venv'
+  PYTHONPATH = (not set)
+  program name = '/Users/test/venv/bin/python'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/bogus/venv/lib/python3.11'
+  sys._base_executable = '/Users/test/venv/bin/python'
+  sys.base_prefix = '/bogus/venv'
+  sys.base_exec_prefix = '/bogus/venv'
+  sys.platlibdir = 'lib'
+  sys.executable = '/Users/test/venv/bin/python'
+  sys.prefix = '/bogus/venv'
+  sys.exec_prefix = '/bogus/venv'
+  sys.path = [
+    '/bogus/venv/lib/python311.zip',
+    '/bogus/venv/lib/python3.11',
+  ]
+Traceback (most recent call last):
+  File \"/app/Resources/diarize.py\", line 22, in <module>
+    import onnxruntime as ort
+Fatal Python error: init_fs_encoding: failed to get the Python codec of the filesystem encoding
+ModuleNotFoundError: No module named 'encodings'
+Current thread 0x00000001e3f22c00 (most recent call first):
+  <no Python frame>";
+
+        let concise = format_concise_helper_error(
+            "Diarization helper failed (exit Some(1))",
+            raw_python_dump,
+            Some(tmp.path()),
+        );
+        assert!(
+            concise.len() < 240,
+            "User-visible error must be under 240 chars, got {} chars: {concise}",
+            concise.len()
+        );
+        assert!(!concise.contains("Traceback (most recent call last)"));
+        assert!(!concise.contains("Python path configuration:"));
+        assert!(!concise.contains("File \""));
+        assert!(
+            concise.contains("No module named 'encodings'")
+                || concise.contains("Fatal Python error"),
+            "Concise error should preserve root cause: {concise}"
+        );
+
+        // Full detail must be logged under <app_data_dir>/logs/helper_errors.log
+        let log_path = tmp.path().join("logs").join("helper_errors.log");
+        assert!(log_path.is_file(), "Full helper error log must be written");
+        let log_contents = std::fs::read_to_string(&log_path).expect("read log");
+        assert!(log_contents.contains("Python path configuration:"));
+        assert!(log_contents.contains("Traceback (most recent call last):"));
+    }
+
+    #[test]
+    fn ui_mode_change_persists_and_returns_descriptive_toast() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        // Fresh install defaults to Simple
+        assert_eq!(ctrl.data.ui_mode, UiMode::Simple);
+        assert!(!ctrl.snapshot().shows_pro_sidebar_nav);
+
+        // Switch to Full
+        let r_full = ctrl.handle_request(IpcRequest {
+            id: 101,
+            cmd: "set_ui_mode".into(),
+            payload: json!({ "mode": "full" }),
+        });
+        assert!(r_full.ok);
+        assert_eq!(r_full.snapshot.data.ui_mode, UiMode::Full);
+        assert!(r_full.snapshot.shows_pro_sidebar_nav);
+        assert!(r_full
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("Speaker Profiles, Templates, Integrations & API and Advanced settings"));
+
+        // Reload from disk -> still Full
+        let mut reloaded = AppController::new(tmp.path().to_path_buf());
+        assert_eq!(reloaded.data.ui_mode, UiMode::Full);
+        assert!(reloaded.snapshot().shows_pro_sidebar_nav);
+
+        // Switch back to Simple -> persists and returns Simple toast
+        let r_simple = reloaded.handle_request(IpcRequest {
+            id: 102,
+            cmd: "set_ui_mode".into(),
+            payload: json!({ "mode": "simple" }),
+        });
+        assert!(r_simple.ok);
+        assert_eq!(r_simple.snapshot.data.ui_mode, UiMode::Simple);
+        assert!(!r_simple.snapshot.shows_pro_sidebar_nav);
+        assert!(r_simple
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("Simple mode: Meetily Pro v1.11.2 layout"));
+
+        let reloaded2 = AppController::new(tmp.path().to_path_buf());
+        assert_eq!(reloaded2.data.ui_mode, UiMode::Simple);
+    }
+
+    #[test]
+    fn cloud_provider_connect_defaults_sync_and_seven_reference_templates() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        assert_eq!(
+            ctrl.data.templates.len(),
+            7,
+            "Expected all 7 reference summary templates"
+        );
+        assert!(ctrl
+            .data
+            .templates
+            .iter()
+            .any(|t| t.name == "Psychiatric Session Note (SOAP + AI Hybrid)"));
+        assert!(ctrl
+            .data
+            .templates
+            .iter()
+            .any(|t| t.name == "Standard Meeting Notes (Lean)"));
+
+        let secret_key = "sk-ant-round12-never-leak-7744";
+        let resp = ctrl.handle_request(IpcRequest {
+            id: 110,
+            cmd: "connect_provider".into(),
+            payload: json!({
+                "provider": "Claude",
+                "account_label": "enrico@gzs.local",
+                "api_key": secret_key,
+                "model": "claude-sonnet-4-20250514"
+            }),
+        });
+        assert!(resp.ok);
+        let snap_json = serde_json::to_string(&resp.snapshot).expect("serialize snapshot");
+        assert!(
+            !snap_json.contains(secret_key),
+            "Provider API key must never appear in snapshot"
+        );
+        assert!(resp
+            .snapshot
+            .data
+            .summary
+            .connected_providers
+            .iter()
+            .any(|p| p.provider == "Claude"
+                && p.account_label == "enrico@gzs.local"
+                && p.usage_percent == 0));
+
+        let def_resp = ctrl.handle_request(IpcRequest {
+            id: 111,
+            cmd: "set_default_models".into(),
+            payload: json!({
+                "provider": "Claude",
+                "default_model": "claude-sonnet-4-20250514",
+                "light_model": "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+                "transcription_model": "ggml-tiny.en.bin"
+            }),
+        });
+        assert!(def_resp.ok);
+        assert_eq!(ctrl.data.summary.provider, "Claude");
+        assert_eq!(ctrl.data.summary.model, "claude-sonnet-4-20250514");
+        assert_eq!(ctrl.data.transcription.model_tier, "Lightning");
+    }
 }

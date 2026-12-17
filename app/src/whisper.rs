@@ -2,12 +2,12 @@ use crate::audio::{
     decode_pcm_16k_mono, find_binary, probe_audio_metadata, write_pcm16_wav, TranscribedChunk,
     TranscriptionReport,
 };
+use crate::engine::sanitized_helper_command;
 use crate::models::{InstalledModelInfo, WhisperReadiness, VAD_SAMPLE_RATE_DEFAULT};
 use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const DEFAULT_WHISPER_CHUNK_SECS: f64 = 120.0;
 const GGML_MAGIC: [u8; 4] = *b"lmgg";
@@ -286,7 +286,7 @@ fn whisper_lang_code(language: &str) -> &'static str {
 fn prepare_16k_mono_wav(input: &Path, work_dir: &Path) -> PathBuf {
     let out_wav = work_dir.join("input_16k_mono.wav");
     if let Some(ffmpeg) = find_binary("ffmpeg") {
-        let status = Command::new(ffmpeg)
+        let status = sanitized_helper_command(ffmpeg)
             .args([
                 "-y",
                 "-v",
@@ -371,7 +371,7 @@ pub fn transcribe_with_local_whisper(
         let out_prefix = work_dir.join(format!("out_{idx}"));
         let out_json_path = work_dir.join(format!("out_{idx}.json"));
 
-        let output = Command::new(bin_path)
+        let output = sanitized_helper_command(bin_path)
             .env("DYLD_LIBRARY_PATH", bin_dir)
             .args([
                 "-m",
@@ -441,7 +441,7 @@ pub fn download_ggml_model(models_dir: &Path, model_name: &str) -> Result<(PathB
     let tmp = models_dir.join(format!("{model_name}.download.tmp"));
     let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{model_name}");
 
-    let out = Command::new("curl")
+    let out = sanitized_helper_command("curl")
         .args(["-fL", "--silent", "--show-error", "-o"])
         .arg(&tmp)
         .arg(&url)

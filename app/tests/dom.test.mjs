@@ -152,9 +152,15 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(!navHtmlSimple.includes('Speaker Profiles'), 'Simple mode must hide Speaker Profiles');
     assert.ok(!navHtmlSimple.includes('Integrations & API'), 'Simple mode must hide Integrations & API');
 
-    // Verify Home is a distinct live/home workspace separate from Meeting Notes
+    // Verify Home is a distinct live/home workspace separate from Meeting Notes and includes the compact mode switcher
     const homeHtml = document.getElementById('main-content').innerHTML;
     assert.ok(homeHtml.includes('id="home-workspace"'), 'Default view must be distinct Home workspace');
+    assert.ok(homeHtml.includes('id="home-mode-switcher"'), 'Home view must include Simple/Full mode switcher');
+    const sidebarSwSimple = document.getElementById('sidebar-mode-switcher').innerHTML;
+    assert.ok(sidebarSwSimple.includes('id="btn-sidebar-mode-simple"'), 'Sidebar must include Simple button');
+    assert.ok(sidebarSwSimple.includes('id="btn-sidebar-mode-full"'), 'Sidebar must include Full button');
+    assert.ok(sidebarSwSimple.includes('class="seg-btn active" id="btn-sidebar-mode-simple"'), 'Simple must be active initially');
+    assert.ok(rawHtml.includes('Simple: the Meetily Pro v1.11.2 layout. Full: adds Speaker Profiles, Templates, Integrations &amp; API and Advanced settings.'), 'Sidebar switcher must have explanatory tooltip');
 
     // Click a meeting in Meeting Notes -> opens Meeting Detail with exact 'AI Summary' and 'Transcript' (no count) tabs
     await sandbox.selectMeeting(boot.snapshot.data.meetings[0].id);
@@ -169,17 +175,103 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     searchInputBefore.dispatch('input');
     assert.strictEqual(document.getElementById('global-search-input'), searchInputBefore);
 
-    // 3. Verify all 5 Simple Settings tabs render their controls & true switch controls on Recordings
-    for (const [tab, expectedText] of [
-      ['general', 'Automatically delete after'],
-      ['recordings', 'Start Recording Automatically'],
-      ['transcription', 'Local Whisper Model Presets'],
-      ['summary', 'Summary Language Quick-Switch'],
-      ['pro', 'Speaker Diarization'],
+    // 3. Verify all 5 Simple Settings tabs match Meetily Pro v1.11.2 verbatim & NO extra cards in Simple General
+    for (const [tab, expectedList] of [
+      ['general', [
+        'Enable or disable notifications of start and end of meeting',
+        'Recordings Location &amp; Data Management',
+        'Move, copy, or delete your saved recordings.',
+        'Open Folder',
+        'Change Location…',
+        'Copy to…',
+        'Delete All Recordings',
+        'Data Retention',
+        'Automatically delete after',
+      ]],
+      ['recordings', [
+        'Recording Settings',
+        'Configure how your audio recordings are saved during meetings.',
+        'Floating Recording Pill',
+        'Start Recording Automatically',
+        'Wait before starting:',
+        '<span>3s</span><span>5 min</span>',
+        'Stop Recording Automatically',
+        'Wait before stopping:',
+        '<span>10s</span><span>5 min</span>',
+        'Save Audio Recordings',
+        'Recording Start Notification',
+        'Default Audio Devices',
+        'Audio Devices',
+      ]],
+      ['transcription', [
+        'Transcription Provider',
+        'Lightning',
+        'Recommended',
+        'Real-time · Best for speed, great accuracy',
+        'Compact',
+        'Real-time · Smaller size',
+        'Precise',
+        '20x real-time · Higher accuracy',
+        'for transcription',
+      ]],
+      ['summary', [
+        'Auto Generating summary after meeting completion(Stopping)',
+        'Summary Language',
+        'Quick-switch options in the summary generator (max 5)',
+        '+ Add language',
+        'AI Provider',
+        'Built-in AI',
+        'Offline, no API key needed',
+        'Hosted AI',
+        'Managed cloud AI by Meetily',
+        'Custom',
+        'OpenAI-compatible endpoint',
+        'Ollama',
+        'Claude',
+        'OpenAI',
+        'Groq',
+        'OpenRouter',
+        'About this provider',
+        'Configure provider',
+        'Summary Templates',
+        'Standard Meeting Notes',
+        'Standard Meeting Notes (Lean)',
+        'Daily Standup',
+        'Project Sync / Status Update',
+        'Psychiatric Session Note (SOAP + AI Hybrid)',
+        'Retrospective (Agile)',
+        'Client / Sales Meeting',
+      ]],
+      ['pro', [
+        'PRO Features',
+        'Unlock advanced features with a PRO license',
+        'Speaker Diarization',
+        'Beta',
+        'Meeting Detection',
+        'Integrations',
+        'Turn on',
+        'License Key',
+        'Current License Key',
+        'Unlock to edit',
+        'PRO License Active',
+        'Your PRO features are currently active',
+        'Time Remaining',
+        'Generated On',
+        'Activated On',
+        'Expires On',
+        'Unlocked PRO Features:',
+        'Free Tier Access:',
+      ]],
     ]) {
       sandbox.openSettingsTab(tab);
       const html = document.getElementById('main-content').innerHTML;
-      assert.ok(html.includes(expectedText), `Settings tab '${tab}' missing '${expectedText}'`);
+      for (const expectedText of expectedList) {
+        assert.ok(html.includes(expectedText), `Simple Settings tab '${tab}' missing '${expectedText}'`);
+      }
+      if (tab === 'general') {
+        assert.ok(!html.includes('Interface Mode'), 'Simple General must NOT show Interface Mode card');
+        assert.ok(!html.includes('Workspace Mode'), 'Simple General must NOT show Workspace Mode card');
+      }
       if (tab === 'recordings') {
         for (const swId of ['sw-floating-pill', 'sw-auto-start', 'sw-auto-stop', 'sw-save-audio', 'sw-rec-start-notif']) {
           assert.ok(html.includes(`id="${swId}"`), `Recordings tab missing switch ${swId}`);
@@ -188,8 +280,53 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
       }
     }
 
-    // 4. Change settings + switch to Full mode, restart Rust IPC process, verify retained
-    await sandbox.callIpc('set_ui_mode', { mode: 'full' });
+    // 3.5 Aside-style Cloud AI Models page: Defaults, Providers, 0% real usage, overflow menu, + Connect flow, Summary sync
+    sandbox.openModelsPage('OpenAI');
+    const modelsHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(modelsHtml.includes('id="models-defaults-card"'), 'Models page must render Defaults card');
+    assert.ok(modelsHtml.includes('Default model'), 'Models page must render Default model row');
+    assert.ok(modelsHtml.includes('Light model'), 'Models page must render Light model row');
+    assert.ok(modelsHtml.includes('Transcription model'), 'Models page must render Transcription model row');
+    assert.ok(modelsHtml.includes('id="models-providers-list"'), 'Models page must render Providers list');
+    assert.ok(modelsHtml.includes('0%'), 'Providers must show 0% real usage (never invented)');
+    assert.ok(modelsHtml.includes('id="btn-connect-provider"'), 'Models page must render + Connect button');
+
+    // Connect a new OpenAI provider with an API key -> key stored in 0600 secrets, never leaked in snapshot
+    const fakeKey = 'sk-test-round12-secret-998877';
+    const connResp = await sandbox.callIpc('connect_provider', {
+      provider: 'OpenAI',
+      account_label: 'team@meetily.local',
+      api_key: fakeKey,
+      model: 'gpt-4o-mini',
+    });
+    assert.equal(connResp.ok, true);
+    assert.ok(!JSON.stringify(connResp.snapshot).includes(fakeKey), 'Connected provider API key must NEVER appear in snapshot');
+    const modelsAfterConnect = document.getElementById('main-content').innerHTML;
+    assert.ok(modelsAfterConnect.includes('team@meetily.local'), 'Connected provider account label must render');
+
+    // Open overflow menu for OpenAI provider -> must show Configure, Set as default, Set as light model, Remove provider
+    sandbox.toggleProviderMenu(connResp.result.provider_id);
+    const menuHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(menuHtml.includes('Configure'), 'Overflow menu must offer Configure');
+    assert.ok(menuHtml.includes('Set as default'), 'Overflow menu must offer Set as default');
+    assert.ok(menuHtml.includes('Set as light model'), 'Overflow menu must offer Set as light model');
+    assert.ok(menuHtml.includes('Remove provider'), 'Overflow menu must offer Remove provider');
+
+    // Set as default -> must sync with Settings > Summary AI Provider
+    await sandbox.callIpc('set_default_models', { provider: 'OpenAI', default_model: 'gpt-4o-mini' });
+    sandbox.openSettingsTab('summary');
+    assert.ok(
+      document.getElementById('main-content').innerHTML.includes('class="tier-card selected" data-summary-provider="OpenAI"'),
+      'Setting OpenAI as default in Models page must select OpenAI in Settings > Summary'
+    );
+
+    // Switch back to Built-in AI and remove test provider so subsequent Local LLM tests run on Built-in AI
+    await sandbox.callIpc('set_default_models', { provider: 'Built-in AI (Local LLM)', default_model: 'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf' });
+    await sandbox.callIpc('remove_provider', { id: connResp.result.provider_id });
+
+    // 4. Change settings + switch to Full mode, verify sidebar & Settings sync, restart Rust IPC process, verify retained
+    const fullResp = await sandbox.callIpc('set_ui_mode', { mode: 'full' });
+    assert.ok(fullResp.message.includes('Full mode: Speaker Profiles, Templates, Integrations & API and Advanced settings are available'), 'Full mode toast must name added features');
     await sandbox.callIpc('update_general', { auto_delete_days: 30, notifications_enabled: false });
     await sandbox.callIpc('update_recordings', { auto_record_start_delay_seconds: 25, auto_record_end_delay_seconds: 90 });
 
@@ -197,6 +334,22 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(navHtmlFull.includes('Speaker Profiles'), 'Full mode must show Speaker Profiles');
     assert.ok(navHtmlFull.includes('Templates'), 'Full mode must show Templates');
     assert.ok(navHtmlFull.includes('Integrations & API'), 'Full mode must show Integrations & API');
+    assert.ok(document.getElementById('sidebar-mode-switcher').innerHTML.includes('class="seg-btn active" id="btn-sidebar-mode-full"'), 'Sidebar switcher must highlight Full');
+    sandbox.openSettingsTab('advanced');
+    const settingsFullHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(settingsFullHtml.includes('Advanced'), 'Full mode Settings must show Advanced tab');
+    assert.ok(settingsFullHtml.includes('class="seg-btn active" data-mode="full"'), 'Settings Advanced Workspace Mode control must stay in sync with sidebar switcher');
+
+    // Toggle back to Simple and verify Pro entries + Advanced tab disappear and both controls stay in sync
+    const simpleResp = await sandbox.callIpc('set_ui_mode', { mode: 'simple' });
+    assert.ok(simpleResp.message.includes('Simple mode: Meetily Pro v1.11.2 layout'), 'Simple mode toast must describe layout');
+    assert.ok(!document.getElementById('sidebar-nav').innerHTML.includes('Speaker Profiles'), 'Simple mode must remove Speaker Profiles');
+    assert.ok(document.getElementById('sidebar-mode-switcher').innerHTML.includes('class="seg-btn active" id="btn-sidebar-mode-simple"'), 'Sidebar switcher must highlight Simple');
+    sandbox.openSettingsTab('general');
+    assert.ok(!document.getElementById('main-content').innerHTML.includes('data-settings-tab="advanced"'), 'Simple mode must hide Advanced tab');
+
+    // Switch back to Full before restart persistence check
+    await sandbox.callIpc('set_ui_mode', { mode: 'full' });
 
     // Simulate full app restart with a brand new Rust IPC process
     ipc.close();
@@ -204,6 +357,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     ({ sandbox, document } = mountFrontend(ipc));
     const reboot = await sandbox.callIpc('bootstrap', {});
     assert.equal(reboot.snapshot.data.ui_mode, 'full');
+    assert.ok(document.getElementById('sidebar-mode-switcher').innerHTML.includes('class="seg-btn active" id="btn-sidebar-mode-full"'), 'Sidebar switcher must remain Full after reload');
     assert.equal(reboot.snapshot.data.general.auto_delete_days, 30);
     assert.equal(reboot.snapshot.data.general.notifications_enabled, false);
     assert.equal(reboot.snapshot.data.recordings.auto_record_start_delay_seconds, 25);

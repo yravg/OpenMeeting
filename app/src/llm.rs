@@ -1,4 +1,4 @@
-use crate::engine::format_duration;
+use crate::engine::{format_duration, sanitized_helper_command};
 use crate::models::{
     InstalledGgufModel, LlamaReadiness, Meeting, OllamaStatus, SummaryConfig, SummaryRecord,
     SummaryTemplate, TranscriptSegment,
@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -200,7 +200,7 @@ pub fn download_gguf_model(models_dir: &Path, model_name: &str) -> Result<(PathB
     let part = models_dir.join(format!("{}.part", model_name.trim()));
     let _ = fs::remove_file(&part);
 
-    let out = Command::new("curl")
+    let out = sanitized_helper_command("curl")
         .args(["-fL", "--retry", "2", "-o"])
         .arg(&part)
         .arg(&url)
@@ -390,7 +390,7 @@ pub fn run_llama_cli(
     cancel_flag: Option<&Arc<AtomicBool>>,
 ) -> Result<(String, u64), String> {
     let start = Instant::now();
-    let mut cmd = Command::new(binary_path);
+    let mut cmd = sanitized_helper_command(binary_path);
     cmd.args([
         "--simple-io",
         "-m",

@@ -1,3 +1,4 @@
+use crate::engine::sanitized_helper_command;
 use crate::models::{VAD_PRE_ROLL_MS_DEFAULT, VAD_REDEMPTION_MS_DEFAULT, VAD_SAMPLE_RATE_DEFAULT};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
@@ -80,7 +81,7 @@ pub fn probe_audio_metadata(path: &Path) -> Result<AudioMetadata, String> {
 
     // 1. Try ffprobe (ships with ffmpeg)
     if let Some(ffprobe) = find_binary("ffprobe") {
-        if let Ok(out) = Command::new(ffprobe)
+        if let Ok(out) = sanitized_helper_command(ffprobe)
             .args([
                 "-v",
                 "error",
@@ -147,7 +148,7 @@ pub fn probe_audio_metadata(path: &Path) -> Result<AudioMetadata, String> {
 
     // 2. Fallback: macOS afinfo
     if meta.duration_seconds.is_none() || meta.sample_rate.is_none() {
-        if let Ok(out) = Command::new("afinfo").arg(path).output() {
+        if let Ok(out) = sanitized_helper_command("afinfo").arg(path).output() {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
@@ -212,7 +213,7 @@ pub fn probe_audio_metadata(path: &Path) -> Result<AudioMetadata, String> {
 /// Decodes an audio file into 16 kHz mono normalized `f32` samples using `ffmpeg` (or `hound` for WAV).
 pub fn decode_pcm_16k_mono(path: &Path) -> Result<Vec<f32>, String> {
     if let Some(ffmpeg) = find_binary("ffmpeg") {
-        let out = Command::new(ffmpeg)
+        let out = sanitized_helper_command(ffmpeg)
             .args([
                 "-v",
                 "error",
@@ -451,7 +452,7 @@ if let err = errMsg {
 print(finalText)
 "#;
     let _ = fs::write(&swift_src, code);
-    let status = Command::new("/usr/bin/swiftc")
+    let status = sanitized_helper_command("/usr/bin/swiftc")
         .args([
             "-O",
             "-framework",
@@ -547,7 +548,11 @@ pub fn transcribe_audio_file(
                     slice_path
                 };
 
-                if let Ok(out) = Command::new(&helper).arg(&target_file).arg(locale).output() {
+                if let Ok(out) = sanitized_helper_command(&helper)
+                    .arg(&target_file)
+                    .arg(locale)
+                    .output()
+                {
                     if out.status.success() {
                         let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
                         if !txt.is_empty() {

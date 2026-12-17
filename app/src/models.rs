@@ -218,11 +218,29 @@ pub struct TranscriptionConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectedProvider {
+    pub id: String,
+    pub provider: String,
+    pub display_name: String,
+    pub account_label: String,
+    pub default_model: String,
+    pub endpoint: String,
+    pub has_api_key: bool,
+    pub usage_percent: u8,
+    pub usage_label: String,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SummaryConfig {
     pub auto_summary: bool,
     pub summary_language: String,
+    #[serde(default = "default_quick_languages")]
+    pub quick_languages: Vec<String>,
     pub provider: String,
     pub model: String,
+    #[serde(default = "default_light_model")]
+    pub light_model: String,
     #[serde(default = "crate::llm::default_llama_binary_path")]
     pub llama_binary_path: String,
     #[serde(default = "crate::llm::default_llama_models_dir")]
@@ -233,6 +251,45 @@ pub struct SummaryConfig {
     pub api_key_masked: String,
     pub custom_prompt: String,
     pub cancel_drain_timeout_secs: u32,
+    #[serde(default = "default_connected_providers")]
+    pub connected_providers: Vec<ConnectedProvider>,
+}
+
+pub fn default_quick_languages() -> Vec<String> {
+    vec!["English".into(), "Indonesian".into(), "Mandarin".into()]
+}
+
+pub fn default_light_model() -> String {
+    "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf".into()
+}
+
+pub fn default_connected_providers() -> Vec<ConnectedProvider> {
+    vec![
+        ConnectedProvider {
+            id: "prov-builtin".into(),
+            provider: "Built-in AI".into(),
+            display_name: "Built-in AI".into(),
+            account_label: "Local GGUF Runtime (Offline)".into(),
+            default_model: crate::llm::default_gguf_model_name(),
+            endpoint: String::new(),
+            has_api_key: false,
+            usage_percent: 0,
+            usage_label: "0%".into(),
+            connected: true,
+        },
+        ConnectedProvider {
+            id: "prov-ollama".into(),
+            provider: "Ollama".into(),
+            display_name: "Ollama".into(),
+            account_label: "http://localhost:11434".into(),
+            default_model: "qwen2.5:7b".into(),
+            endpoint: "http://localhost:11434".into(),
+            has_api_key: false,
+            usage_percent: 0,
+            usage_label: "0%".into(),
+            connected: true,
+        },
+    ]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,6 +371,8 @@ pub struct SecretsStore {
     pub license_key: Option<String>,
     #[serde(default)]
     pub gateway_tokens: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub provider_api_keys: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -492,6 +551,7 @@ pub fn sanitize_log_text(input: &str, secrets: &SecretsStore) -> String {
     ]
     .into_iter()
     .flatten()
+    .chain(secrets.provider_api_keys.values().map(String::as_str))
     {
         let trimmed = secret.trim();
         if trimmed.len() >= 6 {
@@ -562,6 +622,58 @@ impl AppData {
                             "Summarize the main topics of discussion, key arguments, and important insights."
                                 .into(),
                         format: "paragraph".into(),
+                        item_format: None,
+                    },
+                ],
+            },
+            SummaryTemplate {
+                id: "standard_meeting_lean".into(),
+                name: "Standard Meeting Notes (Lean)".into(),
+                description: "Concise executive summary, decisions, and action items with minimal prose.".into(),
+                built_in: true,
+                sections: vec![
+                    TemplateSection {
+                        title: "Summary".into(),
+                        instruction: "Two-sentence summary of the meeting outcome.".into(),
+                        format: "paragraph".into(),
+                        item_format: None,
+                    },
+                    TemplateSection {
+                        title: "Action Items".into(),
+                        instruction: "Assigned action items with owner, due date, and transcript timestamp.".into(),
+                        format: "table".into(),
+                        item_format: Some("| **Owner** | Task | Due | Reference |\n| --- | --- | --- | --- |".into()),
+                    },
+                ],
+            },
+            SummaryTemplate {
+                id: "psychiatric_soap".into(),
+                name: "Psychiatric Session Note (SOAP + AI Hybrid)".into(),
+                description: "Structured clinical SOAP documentation covering Subjective, Objective, Assessment, and Plan.".into(),
+                built_in: true,
+                sections: vec![
+                    TemplateSection {
+                        title: "Subjective".into(),
+                        instruction: "Summarize patient-reported symptoms, mood, and interval history.".into(),
+                        format: "paragraph".into(),
+                        item_format: None,
+                    },
+                    TemplateSection {
+                        title: "Objective".into(),
+                        instruction: "List observable mental status findings and session observations.".into(),
+                        format: "list".into(),
+                        item_format: None,
+                    },
+                    TemplateSection {
+                        title: "Assessment".into(),
+                        instruction: "Synthesize clinical impression and risk considerations.".into(),
+                        format: "paragraph".into(),
+                        item_format: None,
+                    },
+                    TemplateSection {
+                        title: "Plan".into(),
+                        instruction: "List treatment plan, follow-up actions, and medication/therapy notes.".into(),
+                        format: "list".into(),
                         item_format: None,
                     },
                 ],
@@ -974,8 +1086,10 @@ impl AppData {
             summary: SummaryConfig {
                 auto_summary: true,
                 summary_language: "English".into(),
+                quick_languages: default_quick_languages(),
                 provider: "Built-in AI (Local LLM)".into(),
                 model: crate::llm::default_gguf_model_name(),
+                light_model: default_light_model(),
                 llama_binary_path: crate::llm::default_llama_binary_path(),
                 llama_models_dir: crate::llm::default_llama_models_dir(),
                 ollama_endpoint: "http://localhost:11434".into(),
@@ -984,6 +1098,7 @@ impl AppData {
                 api_key_masked: String::new(),
                 custom_prompt: String::new(),
                 cancel_drain_timeout_secs: SUMMARY_CANCEL_DRAIN_SECS,
+                connected_providers: default_connected_providers(),
             },
             pro: ProConfig {
                 diarization_enabled: true,

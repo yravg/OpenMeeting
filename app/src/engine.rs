@@ -92,6 +92,117 @@ pub fn secrets_file_path(data_dir: &Path) -> PathBuf {
     data_dir.join("secrets.json")
 }
 
+/// Builds a `Command` with Python/virtualenv environment variables stripped so an unrelated
+/// parent `PYTHONHOME`, `PYTHONPATH`, `PYTHONSTARTUP`, or `VIRTUAL_ENV` (e.g. from pyenv,
+/// conda, or an activated shell venv) can never break bundled or configured helpers.
+pub fn sanitized_helper_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONSTARTUP")
+        .env_remove("VIRTUAL_ENV")
+        .env("PYTHONNOUSERSITE", "1")
+        .env("PYTHONUTF8", "1");
+    cmd
+}
+
+/// Logs the full raw helper output under `<log_dir>/logs/helper_errors.log` (when provided)
+/// and returns a concise, single-line user-visible error string (< 240 chars) with all raw
+/// Python tracebacks and startup path dumps stripped.
+pub fn format_concise_helper_error(
+    prefix: &str,
+    raw_detail: &str,
+    log_dir: Option<&Path>,
+) -> String {
+    if let Some(dir) = log_dir {
+        let trimmed = raw_detail.trim();
+        if !trimmed.is_empty() {
+            let log_folder = dir.join("logs");
+            if fs::create_dir_all(&log_folder).is_ok() {
+                let log_file = log_folder.join("helper_errors.log");
+                if let Ok(mut f) = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&log_file)
+                {
+                    use std::io::Write;
+                    let ts = Local::now().format("%Y-%m-%d %H:%M:%S");
+                    let _ = writeln!(f, "[{ts}] {prefix}\n{trimmed}\n---");
+                }
+            }
+        }
+    }
+
+    let is_python_noise = |line: &str| -> bool {
+        let t = line.trim();
+        let low = t.to_lowercase();
+        t.is_empty()
+            || low.starts_with("traceback (most recent call last)")
+            || low.starts_with("file \"")
+            || low.starts_with("python path configuration:")
+            || low.starts_with("current thread 0x")
+            || low.starts_with("pythonhome =")
+            || low.starts_with("pythonpath =")
+            || low.starts_with("program name =")
+            || low.starts_with("isolated =")
+            || low.starts_with("environment =")
+            || low.starts_with("user site =")
+            || low.starts_with("safe_path =")
+            || low.starts_with("import site =")
+            || low.starts_with("is in build tree =")
+            || low.starts_with("stdlib dir =")
+            || low.starts_with("sys._base_executable =")
+            || low.starts_with("sys.base_prefix =")
+            || low.starts_with("sys.base_exec_prefix =")
+            || low.starts_with("sys.platlibdir =")
+            || low.starts_with("sys.executable =")
+            || low.starts_with("sys.prefix =")
+            || low.starts_with("sys.exec_prefix =")
+            || low.starts_with("sys.path =")
+            || t == "["
+            || t == "]"
+            || t.starts_with("'/")
+            || t.starts_with("^")
+            || t.starts_with("~")
+    };
+
+    let clean_lines: Vec<&str> = raw_detail
+        .lines()
+        .map(str::trim)
+        .filter(|l| !is_python_noise(l))
+        .collect();
+
+    // Prefer a specific exception/fatal error line if present, otherwise the last clean line
+    let cause = clean_lines
+        .iter()
+        .rev()
+        .find(|l| {
+            l.contains("Error:")
+                || l.contains("Exception:")
+                || l.contains("Fatal Python error:")
+                || l.contains("No module named")
+        })
+        .or_else(|| clean_lines.last())
+        .copied()
+        .unwrap_or("");
+
+    let combined = if cause.is_empty() {
+        prefix.trim().to_string()
+    } else {
+        format!("{}: {}", prefix.trim(), cause)
+    };
+
+    let single_line: String = combined.split_whitespace().collect::<Vec<_>>().join(" ");
+    const MAX_LEN: usize = 220;
+    if single_line.chars().count() > MAX_LEN {
+        let mut s: String = single_line.chars().take(MAX_LEN - 1).collect();
+        s.push('…');
+        s
+    } else {
+        single_line
+    }
+}
+
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -730,7 +841,7 @@ pub fn export_meeting_to_dir(
         let tmp_txt = export_dir.join(format!(".{safe_title}_{}_pdf_src.txt", meeting.id));
         fs::write(&tmp_txt, plain_text_body().as_bytes())
             .map_err(|e| format!("Cannot write temp text for PDF: {e}"))?;
-        let out = Command::new("/usr/sbin/cupsfilter")
+        let out = sanitized_helper_command("/usr/sbin/cupsfilter")
             .arg(&tmp_txt)
             .output()
             .map_err(|e| {
@@ -757,7 +868,7 @@ pub fn export_meeting_to_dir(
         let tmp_txt = export_dir.join(format!(".{safe_title}_{}_docx_src.txt", meeting.id));
         fs::write(&tmp_txt, plain_text_body().as_bytes())
             .map_err(|e| format!("Cannot write temp text for DOCX: {e}"))?;
-        let out = Command::new("/usr/bin/textutil")
+        let out = sanitized_helper_command("/usr/bin/textutil")
             .args(["-convert", "docx", "-output"])
             .arg(&path)
             .arg(&tmp_txt)
@@ -912,7 +1023,7 @@ pub fn check_model_readiness(whisper_models_dir: &Path) -> Vec<ModelReadiness> {
     vec![
         check("Lightning", "ggml-tiny.en.bin", "Local Whisper"),
         check("Compact", "ggml-base.en.bin", "Local Whisper"),
-        check("Precise", "ggml-small.en.bin", "Local Whisper"),
+        check("Precise", "ggml-large-v3-turbo.bin", "Local Whisper"),
     ]
 }
 

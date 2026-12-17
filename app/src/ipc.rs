@@ -603,11 +603,13 @@ impl AppController {
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);
                 }
-                self.ok_resp(
-                    id,
-                    Some(format!("Switched to {:?} mode", self.data.ui_mode)),
-                    None,
-                )
+                let msg = match self.data.ui_mode {
+                    UiMode::Full => {
+                        "Full mode: Speaker Profiles, Templates, Integrations & API and Advanced settings are available"
+                    }
+                    UiMode::Simple => "Simple mode: Meetily Pro v1.11.2 layout",
+                };
+                self.ok_resp(id, Some(msg.to_string()), None)
             }
 
             "set_dark_mode" => {
@@ -1020,7 +1022,12 @@ impl AppController {
                     return self.err_resp(id, "Selected template not found");
                 };
                 let sum_cfg = self.data.summary.clone();
-                let api_key = self.secrets.summary_api_key.clone();
+                let api_key = self
+                    .secrets
+                    .provider_api_keys
+                    .get(&sum_cfg.provider)
+                    .cloned()
+                    .or_else(|| self.secrets.summary_api_key.clone());
                 self.summary_cancel_flag.store(false, Ordering::SeqCst);
 
                 let Some(meeting_snapshot) =
@@ -1702,6 +1709,17 @@ impl AppController {
                 if let Some(v) = p.get("model").and_then(Value::as_str) {
                     self.data.summary.model = v.to_string();
                 }
+                if let Some(v) = p.get("light_model").and_then(Value::as_str) {
+                    self.data.summary.light_model = v.to_string();
+                }
+                if let Some(arr) = p.get("quick_languages").and_then(Value::as_array) {
+                    self.data.summary.quick_languages = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .take(5)
+                        .collect();
+                }
                 if let Some(v) = p.get("llama_binary_path").and_then(Value::as_str) {
                     self.data.summary.llama_binary_path = v.trim().to_string();
                 }
@@ -1745,6 +1763,166 @@ impl AppController {
                 self.ollama_status = discover_ollama_models(&self.data.summary.ollama_endpoint);
                 let msg = self.ollama_status.message.clone();
                 self.ok_resp(id, Some(msg), None)
+            }
+
+            "connect_provider" => {
+                let provider = p
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if provider.is_empty() {
+                    return self.err_resp(id, "Provider is required");
+                }
+                let account_label = p
+                    .get("account_label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let api_key = p
+                    .get("api_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let endpoint = p
+                    .get("endpoint")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let default_model = p.get("model").and_then(Value::as_str).unwrap_or("").trim();
+
+                let needs_key = !matches!(
+                    provider,
+                    "Built-in AI" | "Built-in AI (Local LLM)" | "Ollama"
+                );
+                if needs_key && api_key.is_empty() {
+                    return self
+                        .err_resp(id, format!("An API key is required to connect {provider}"));
+                }
+
+                let pid = format!(
+                    "prov-{}",
+                    provider
+                        .to_lowercase()
+                        .chars()
+                        .filter(|c| c.is_alphanumeric())
+                        .collect::<String>()
+                );
+                if !api_key.is_empty() {
+                    self.secrets
+                        .provider_api_keys
+                        .insert(provider.to_string(), api_key.to_string());
+                    self.secrets.summary_api_key = Some(api_key.to_string());
+                }
+                if !endpoint.is_empty() {
+                    if provider == "Ollama" {
+                        self.data.summary.ollama_endpoint = endpoint.to_string();
+                    } else {
+                        self.data.summary.custom_endpoint = endpoint.to_string();
+                    }
+                }
+
+                let fallback_model = match provider {
+                    "OpenAI" => "gpt-4o-mini",
+                    "Claude" | "Anthropic" => "claude-sonnet-4-20250514",
+                    "Groq" => "llama-3.3-70b-versatile",
+                    "OpenRouter" => "anthropic/claude-sonnet-4",
+                    "Ollama" => "qwen2.5:7b",
+                    "Custom" => "custom-model",
+                    _ => "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+                };
+                let model_val = if default_model.is_empty() {
+                    fallback_model.to_string()
+                } else {
+                    default_model.to_string()
+                };
+                let label_val = if account_label.is_empty() {
+                    format!("{provider} Account")
+                } else {
+                    account_label.to_string()
+                };
+
+                let entry = ConnectedProvider {
+                    id: pid.clone(),
+                    provider: provider.to_string(),
+                    display_name: provider.to_string(),
+                    account_label: label_val,
+                    default_model: model_val,
+                    endpoint: endpoint.to_string(),
+                    has_api_key: !api_key.is_empty(),
+                    usage_percent: 0,
+                    usage_label: "0%".into(),
+                    connected: true,
+                };
+                if let Some(existing) = self
+                    .data
+                    .summary
+                    .connected_providers
+                    .iter_mut()
+                    .find(|x| x.id == pid || x.provider.eq_ignore_ascii_case(provider))
+                {
+                    *existing = entry;
+                } else {
+                    self.data.summary.connected_providers.push(entry);
+                }
+                if let Err(e) = self.persist() {
+                    return self.err_resp(id, e);
+                }
+                self.ok_resp(
+                    id,
+                    Some(format!("Connected {provider} (key stored in 0600 secrets)")),
+                    Some(serde_json::json!({ "provider_id": pid })),
+                )
+            }
+
+            "remove_provider" => {
+                let Some(pid) = p.get("id").and_then(Value::as_str) else {
+                    return self.err_resp(id, "Missing provider id");
+                };
+                if let Some(pos) = self
+                    .data
+                    .summary
+                    .connected_providers
+                    .iter()
+                    .position(|x| x.id == pid)
+                {
+                    let removed = self.data.summary.connected_providers.remove(pos);
+                    self.secrets.provider_api_keys.remove(&removed.provider);
+                    if let Err(e) = self.persist() {
+                        return self.err_resp(id, e);
+                    }
+                    return self.ok_resp(
+                        id,
+                        Some(format!("Removed provider {}", removed.display_name)),
+                        None,
+                    );
+                }
+                self.err_resp(id, "Provider not found")
+            }
+
+            "set_default_models" => {
+                if let Some(prov) = p.get("provider").and_then(Value::as_str) {
+                    self.data.summary.provider = prov.to_string();
+                }
+                if let Some(m) = p.get("default_model").and_then(Value::as_str) {
+                    self.data.summary.model = m.to_string();
+                }
+                if let Some(lm) = p.get("light_model").and_then(Value::as_str) {
+                    self.data.summary.light_model = lm.to_string();
+                }
+                if let Some(tm) = p.get("transcription_model").and_then(Value::as_str) {
+                    self.data.transcription.model = tm.to_string();
+                    self.data.transcription.model_tier = match tm {
+                        "ggml-tiny.en.bin" => "Lightning".into(),
+                        "ggml-base.en.bin" => "Compact".into(),
+                        "ggml-large-v3-turbo.bin" => "Precise".into(),
+                        _ => self.data.transcription.model_tier.clone(),
+                    };
+                }
+                if let Err(e) = self.persist() {
+                    return self.err_resp(id, e);
+                }
+                self.ok_resp(id, Some("Updated default models".into()), None)
             }
 
             "download_gguf_model" => {

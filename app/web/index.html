@@ -404,7 +404,11 @@
         <span>Meetily</span>
         <span class="pro-badge">PRO</span>
       </div>
-      <div style="display:flex;gap:2px;">
+      <div style="display:flex;align-items:center;gap:4px;">
+        <div class="segmented" id="sidebar-mode-switcher" style="padding:2px;" title="Simple: the Meetily Pro v1.11.2 layout. Full: adds Speaker Profiles, Templates, Integrations &amp; API and Advanced settings.">
+          <button class="seg-btn active" id="btn-sidebar-mode-simple" data-sidebar-mode="simple" style="padding:2px 6px;font-size:10.5px;" onclick="callIpc('set_ui_mode',{mode:'simple'})">Simple</button>
+          <button class="seg-btn" id="btn-sidebar-mode-full" data-sidebar-mode="full" style="padding:2px 6px;font-size:10.5px;" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button>
+        </div>
         <button class="icon-btn" id="theme-toggle-btn" title="Toggle theme"></button>
         <button class="icon-btn" id="btn-collapse-sidebar" title="Collapse sidebar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
@@ -464,13 +468,30 @@
 const SPEAKER_COLORS = ['#171717', '#2563eb', '#059669', '#d97706', '#db2777', '#7c3aed'];
 const SUMMARY_LANGUAGES = ['Auto', 'English', 'Indonesian', 'Mandarin', 'Japanese', 'Spanish', 'French', 'German'];
 const SUMMARY_PROVIDERS = {
+  'Built-in AI': ['Qwen2.5-1.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-3B-Instruct-Q4_K_M.gguf'],
   'Built-in AI (Local LLM)': ['Qwen2.5-1.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-3B-Instruct-Q4_K_M.gguf'],
+  'Hosted AI': ['meetily-hosted-standard'],
+  'Custom': ['custom-model'],
   'Ollama': ['qwen2.5:7b', 'llama3.2:latest', 'gemma3:4b', 'phi4:latest'],
+  'Claude': ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
   'OpenAI': ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
-  'Anthropic': ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
   'Groq': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
   'OpenRouter': ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini'],
-  'Custom': ['custom-model'],
+};
+const REFERENCE_SUMMARY_PROVIDERS = [
+  { id: 'Built-in AI', name: 'Built-in AI', subtitle: 'Offline, no API key needed', icon: '⚡', about: 'Runs local GGUF models via CPU llama-cli completely offline with no API key required.' },
+  { id: 'Hosted AI', name: 'Hosted AI', subtitle: 'Managed cloud AI by Meetily', icon: '☁', about: 'Connects to a configured OpenAI-compatible hosted endpoint using your stored API key.' },
+  { id: 'Custom', name: 'Custom', subtitle: 'OpenAI-compatible endpoint', icon: '⚙', about: 'Calls any OpenAI-compatible /chat/completions endpoint with your stored API key.' },
+  { id: 'Ollama', name: 'Ollama', subtitle: 'Local LLMs · Private & offline', icon: '🦙', about: 'Connects to your local Ollama server (http://localhost:11434) with live /api/tags model discovery.' },
+  { id: 'Claude', name: 'Claude', subtitle: 'Anthropic AI models', icon: '✦', about: 'Calls Anthropic Messages API directly using your stored 0600 API key.' },
+  { id: 'OpenAI', name: 'OpenAI', subtitle: 'GPT models', icon: '◎', about: 'Calls OpenAI /v1/chat/completions using your stored 0600 API key.' },
+  { id: 'Groq', name: 'Groq', subtitle: 'Fast inference', icon: '⚡', about: 'Calls Groq OpenAI-compatible inference API using your stored 0600 API key.' },
+  { id: 'OpenRouter', name: 'OpenRouter', subtitle: 'Access to all models', icon: '⇄', about: 'Routes requests through OpenRouter /api/v1/chat/completions using your stored 0600 API key.' },
+];
+const MODEL_TIER_META = {
+  Lightning: { desc: 'Real-time · Best for speed, great accuracy', recommended: true, icon: '⚡' },
+  Compact: { desc: 'Real-time · Smaller size', recommended: false, icon: '◈' },
+  Precise: { desc: '20x real-time · Higher accuracy', recommended: false, icon: '◎' },
 };
 const ASR_PROVIDERS = {
   'Local Whisper': ['ggml-base.en.bin', 'ggml-tiny.en.bin', 'ggml-small.en.bin', 'ggml-small.bin', 'ggml-medium.en.bin', 'ggml-large-v3-turbo.bin'],
@@ -496,6 +517,13 @@ const ui = {
   editingSegId: null,
   showAbout: false,
   showIntegrationsModal: false,
+  showConnectProviderModal: false,
+  connectProviderDefault: 'OpenAI',
+  aboutProviderInfo: null,
+  openProviderMenuId: null,
+  openTemplateMenuId: null,
+  showAddLanguage: false,
+  editLicenseUnlocked: false,
   viewingTemplateId: null,
   revealLicense: false,
   revealedLicenseKey: null,
@@ -638,6 +666,13 @@ function renderSidebarNav() {
   if (!ui.snapshot) return;
   const data = ui.snapshot.data;
   const isFull = data.ui_mode === 'full';
+  const sw = document.getElementById('sidebar-mode-switcher');
+  if (sw) {
+    sw.innerHTML = `
+      <button class="seg-btn ${!isFull ? 'active' : ''}" id="btn-sidebar-mode-simple" data-sidebar-mode="simple" aria-pressed="${!isFull}" style="padding:2px 6px;font-size:10.5px;" onclick="callIpc('set_ui_mode',{mode:'simple'})">Simple</button>
+      <button class="seg-btn ${isFull ? 'active' : ''}" id="btn-sidebar-mode-full" data-sidebar-mode="full" aria-pressed="${isFull}" style="padding:2px 6px;font-size:10.5px;" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button>
+    `;
+  }
   const nav = document.getElementById('sidebar-nav');
   let html = `
     <div class="nav-item ${ui.nav === 'home' ? 'active' : ''}" data-nav="home" onclick="setNav('home')">
@@ -775,7 +810,13 @@ function renderHomeWorkspace() {
         <div class="page-title">Home — Live Recording & Notes</div>
         <div class="page-desc" style="margin-bottom:0;">Record real 16 kHz mono WAV from your microphone, import an audio/video file, or open a saved meeting from Meeting Notes.</div>
       </div>
-      <span class="meta-pill ${is_recording ? 'amber' : 'green'}">${is_recording ? 'Recording ' + fmtDur(recording_elapsed_seconds) : 'Ready'}</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="segmented" id="home-mode-switcher" title="Simple: the Meetily Pro v1.11.2 layout. Full: adds Speaker Profiles, Templates, Integrations &amp; API and Advanced settings.">
+          <button class="seg-btn ${data.ui_mode === 'simple' ? 'active' : ''}" id="btn-home-mode-simple" data-home-mode="simple" aria-pressed="${data.ui_mode === 'simple'}" onclick="callIpc('set_ui_mode',{mode:'simple'})">Simple</button>
+          <button class="seg-btn ${data.ui_mode === 'full' ? 'active' : ''}" id="btn-home-mode-full" data-home-mode="full" aria-pressed="${data.ui_mode === 'full'}" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button>
+        </div>
+        <span class="meta-pill ${is_recording ? 'amber' : 'green'}">${is_recording ? 'Recording ' + fmtDur(recording_elapsed_seconds) : 'Ready'}</span>
+      </div>
     </div>
 
     <div class="card" style="margin-top:14px;background:var(--amber-soft);border-color:var(--border);">
@@ -984,45 +1025,40 @@ function renderSettingsView() {
   if (ui.settingsTab === 'general') {
     body = `
       <div class="card">
-        <div class="card-title">Interface Mode</div>
-        <div class="toggle-row">
+        <div class="toggle-row" style="border:none;padding:0;">
           <div>
-            <strong>Workspace Mode</strong>
-            <div style="font-size:12px;color:var(--fg-muted);">Simple matches Meetily Pro v1.11.2. Full exposes Speaker Profiles, Templates, Integrations & API, and Advanced controls.</div>
+            <strong>Notifications</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Enable or disable notifications of start and end of meeting</div>
           </div>
-          <div class="segmented" id="ui-mode-segmented">
-            <button class="seg-btn ${data.ui_mode === 'simple' ? 'active' : ''}" data-mode="simple" onclick="callIpc('set_ui_mode',{mode:'simple'})">Simple</button>
-            <button class="seg-btn ${data.ui_mode === 'full' ? 'active' : ''}" data-mode="full" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button>
-          </div>
-        </div>
-        <div class="toggle-row">
-          <div><strong>Notifications</strong><div style="font-size:12px;color:var(--fg-muted);">Show desktop notifications for recordings and summaries.</div></div>
           ${renderSwitch('chk-general-notifications', data.general.notifications_enabled, "callIpc('update_general',{notifications_enabled:this.checked})", 'Notifications')}
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">Recordings Location & Data Management</div>
-        <div class="field" style="margin-bottom:10px;">
-          <label>Storage Path</label>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+          <div class="card-title" style="margin:0;">Recordings Location &amp; Data Management</div>
+          <span class="meta-pill amber" style="font-size:10px;padding:1px 6px;">Local</span>
+        </div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Move, copy, or delete your saved recordings.</div>
+        <div class="field" style="margin-bottom:8px;">
           <input class="input mono" value="${esc(storage.recordings_path)}" readonly />
         </div>
-        <div class="meta-row" style="margin-bottom:12px;">
-          <span class="meta-pill">Used: ${fmtBytes(storage.used_bytes)} (${storage.recording_file_count} files)</span>
-          <span class="meta-pill green">Free Space: ${fmtBytes(storage.free_bytes)}</span>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:12px;">
+          ${fmtBytes(storage.used_bytes)} used · ${fmtBytes(storage.free_bytes)} free
         </div>
         <div class="toolbar-group">
           <button class="btn btn-outline btn-sm" onclick="callIpc('open_recordings_folder',{})">Open Folder</button>
-          <button class="btn btn-outline btn-sm" onclick="callIpc('change_recordings_location',{})">Change Location</button>
-          <button class="btn btn-outline btn-sm" onclick="callIpc('copy_recordings_to',{})">Copy to</button>
+          <button class="btn btn-outline btn-sm" onclick="callIpc('change_recordings_location',{})">Change Location…</button>
+          <button class="btn btn-outline btn-sm" onclick="callIpc('copy_recordings_to',{})">Copy to…</button>
           <button class="btn btn-danger btn-sm" onclick="callIpc('delete_all_recordings',{})">Delete All Recordings</button>
         </div>
       </div>
 
       <div class="card">
         <div class="card-title">Data Retention</div>
-        <div class="toggle-row">
-          <div><strong>Automatically delete after</strong><div style="font-size:12px;color:var(--fg-muted);">Automatically prune old audio recordings after the chosen period.</div></div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Automatically delete old recordings to save space and reduce data footprint. Off by default; deletion is irreversible.</div>
+        <div class="toggle-row" style="border:none;padding:0;">
+          <div><strong>Automatically delete after</strong></div>
           <select id="sel-auto-delete" onchange="callIpc('update_general',{auto_delete_days:this.value ? Number(this.value) : null})">
             <option value="" ${data.general.auto_delete_days === null ? 'selected' : ''}>Never</option>
             <option value="7" ${data.general.auto_delete_days === 7 ? 'selected' : ''}>7 days</option>
@@ -1035,37 +1071,93 @@ function renderSettingsView() {
     const r = data.recordings;
     body = `
       <div class="card">
-        <div class="card-title">Recording Automation & Floating Pill</div>
+        <div class="card-title" style="margin-bottom:2px;">Recording Settings</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Configure how your audio recordings are saved during meetings.</div>
+
         <div class="toggle-row">
-          <div><strong>Floating Recording Pill</strong><div style="font-size:12px;color:var(--fg-muted);">Default anchor: ${esc(r.floating_vertical)} / ${esc(r.floating_horizontal)} • Shortcut: ${esc(r.custom_shortcut)}</div></div>
+          <div>
+            <strong>Floating Recording Pill</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Show a small draggable control on screen while recording, so you can pause or stop without switching back to Meetily. Hidden from screen sharing on most systems.</div>
+          </div>
           ${renderSwitch('sw-floating-pill', r.floating_pill_enabled, "callIpc('update_recordings',{floating_pill_enabled:this.checked})", 'Floating Recording Pill')}
         </div>
-        <div class="toggle-row">
-          <div><strong>Start Recording Automatically</strong><div style="font-size:12px;color:var(--fg-muted);">Delay range: 3–300 seconds (default 15 s)</div></div>
-          <div style="display:flex;align-items:center;gap:10px;">
+
+        <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <div>
+              <strong>Start Recording Automatically</strong> <span class="pro-badge">PRO</span>
+              <div style="font-size:12px;color:var(--fg-muted);">Begin recording when a meeting is detected, without asking first. Needs Automatic Meeting Detection, turned on automatically when you enable this.</div>
+            </div>
             ${renderSwitch('sw-auto-start', r.auto_record_start_enabled, "callIpc('update_recordings',{auto_record_start_enabled:this.checked})", 'Start Recording Automatically')}
-            <input id="inp-start-delay" class="input" type="number" min="3" max="300" style="width:76px;" value="${r.auto_record_start_delay_seconds}" onchange="callIpc('update_recordings',{auto_record_start_delay_seconds:Number(this.value)})" />
-            <span style="font-size:12px;color:var(--fg-muted);">sec</span>
+          </div>
+          <div style="padding-top:2px;">
+            <div style="font-size:12px;font-weight:500;margin-bottom:4px;">Wait before starting: ${r.auto_record_start_delay_seconds}s</div>
+            <input id="inp-start-delay" type="range" min="3" max="300" style="width:100%;" value="${r.auto_record_start_delay_seconds}" onchange="callIpc('update_recordings',{auto_record_start_delay_seconds:Number(this.value)})" />
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--fg-muted);"><span>3s</span><span>5 min</span></div>
           </div>
         </div>
-        <div class="toggle-row">
-          <div><strong>Stop Recording Automatically</strong><div style="font-size:12px;color:var(--fg-muted);">Delay range: 10–300 seconds (default 60 s)</div></div>
-          <div style="display:flex;align-items:center;gap:10px;">
+
+        <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <div>
+              <strong>Stop Recording Automatically</strong> <span class="pro-badge">PRO</span>
+              <div style="font-size:12px;color:var(--fg-muted);">End the recording when the meeting app releases your microphone. Needs Automatic Meeting Detection, turned on automatically when you enable this.</div>
+            </div>
             ${renderSwitch('sw-auto-stop', r.auto_record_end_enabled, "callIpc('update_recordings',{auto_record_end_enabled:this.checked})", 'Stop Recording Automatically')}
-            <input id="inp-end-delay" class="input" type="number" min="10" max="300" style="width:76px;" value="${r.auto_record_end_delay_seconds}" onchange="callIpc('update_recordings',{auto_record_end_delay_seconds:Number(this.value)})" />
-            <span style="font-size:12px;color:var(--fg-muted);">sec</span>
+          </div>
+          <div style="padding-top:2px;">
+            <div style="font-size:12px;font-weight:500;margin-bottom:4px;">Wait before stopping: ${r.auto_record_end_delay_seconds}s</div>
+            <input id="inp-end-delay" type="range" min="10" max="300" style="width:100%;" value="${r.auto_record_end_delay_seconds}" onchange="callIpc('update_recordings',{auto_record_end_delay_seconds:Number(this.value)})" />
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--fg-muted);"><span>10s</span><span>5 min</span></div>
           </div>
         </div>
+
         <div class="toggle-row">
-          <div><strong>Save Audio Recordings</strong><div style="font-size:12px;color:var(--fg-muted);">Keep local audio files when capture backend is active.</div></div>
+          <div>
+            <strong>Save Audio Recordings</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Automatically save audio files when recording stops.</div>
+          </div>
           ${renderSwitch('sw-save-audio', r.save_audio_recordings, "callIpc('update_recordings',{save_audio_recordings:this.checked})", 'Save Audio Recordings')}
         </div>
+
         <div class="toggle-row">
-          <div><strong>Recording Start Notification</strong></div>
+          <div>
+            <strong>Recording Start Notification</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Show reminder to inform participants when recording starts.</div>
+          </div>
           ${renderSwitch('sw-rec-start-notif', r.recording_start_notification, "callIpc('update_recordings',{recording_start_notification:this.checked})", 'Recording Start Notification')}
         </div>
       </div>
 
+      <div style="margin-top:16px;margin-bottom:8px;">
+        <div style="font-size:14px;font-weight:600;">Default Audio Devices</div>
+        <div style="font-size:12px;color:var(--fg-muted);">Set your preferred microphone and system audio devices for recording. These will be automatically selected when starting new recordings.</div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div class="card-title" style="margin:0;">Audio Devices</div>
+          <button class="btn btn-outline btn-sm" onclick="callIpc('bootstrap',{})">Refresh</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Microphone ${capture.active_mic_device ? `(Active: ${esc(capture.active_mic_device)})` : ''}</label>
+            <select id="sel-mic-device" onchange="callIpc('update_recordings',{default_mic_device:this.value})">
+              ${(capture.mic_device_details && capture.mic_device_details.length
+                ? capture.mic_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_mic_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 1}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
+                : '<option value="">No cpal input devices detected</option>')}
+            </select>
+          </div>
+          <div class="field"><label>System Audio</label>
+            <select id="sel-system-device" onchange="callIpc('update_recordings',{default_system_device:this.value})">
+              ${(capture.output_device_details && capture.output_device_details.length
+                ? capture.output_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_system_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 2}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
+                : '<option value="">No cpal output devices detected</option>')}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      ${isFull ? `
       <div class="card" id="meeting-detection-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <div class="card-title" style="margin:0;">Automatic Meeting Detection (NSWorkspace)</div>
@@ -1084,87 +1176,62 @@ function renderSettingsView() {
             </div>
           `;
         })()}
-      </div>
-
-      <div class="card">
-        <div class="card-title">Default Audio Devices (cpal)</div>
-        <div style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:10px;">${esc(capture.status_message)}</div>
-        <div class="form-grid">
-          <div class="field"><label>Microphone ${capture.active_mic_device ? `(Active: ${esc(capture.active_mic_device)})` : ''}</label>
-            <select id="sel-mic-device" onchange="callIpc('update_recordings',{default_mic_device:this.value})">
-              ${(capture.mic_device_details && capture.mic_device_details.length
-                ? capture.mic_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_mic_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 1}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
-                : '<option value="">No cpal input devices detected</option>')}
-            </select>
-          </div>
-          <div class="field"><label>Output / System Devices (cpal)</label>
-            <select id="sel-system-device" onchange="callIpc('update_recordings',{default_system_device:this.value})">
-              ${(capture.output_device_details && capture.output_device_details.length
-                ? capture.output_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_system_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 2}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
-                : '<option value="">No cpal output devices detected</option>')}
-            </select>
-          </div>
-        </div>
-      </div>`;
+      </div>` : ''}`;
   } else if (ui.settingsTab === 'transcription') {
     const t = data.transcription;
     const w = ui.snapshot.whisper;
-    const installedNames = (w?.installed_models || []).map(x => x.name);
-    const providerModels = [...new Set([...installedNames, ...(ASR_PROVIDERS[t.provider] || [t.model])])];
-    const statusColor = w?.status === 'ready' ? 'var(--green-text)' : 'var(--amber-text)';
-    const statusBg = w?.status === 'ready' ? 'var(--green-soft)' : 'var(--amber-soft)';
+    const activeTierObj = models.find(m => m.model_id === t.model) || models.find(m => m.tier === t.model_tier) || models[0];
+    const activeTierName = activeTierObj ? activeTierObj.tier : (t.model_tier || 'Lightning');
     body = `
       <div class="card">
-        <div class="card-title">Transcription Provider & Local Whisper Runtime</div>
-        <div id="whisper-readiness-banner" style="font-size:12px;color:${statusColor};background:${statusBg};padding:8px 10px;border-radius:7px;margin-bottom:12px;">
+        <div class="field" style="margin-bottom:14px;">
+          <label style="font-size:13px;font-weight:600;color:var(--fg);">Transcription Provider</label>
+          <select id="sel-asr-provider" onchange="callIpc('update_transcription',{provider:this.value,model:(ASR_PROVIDERS[this.value]||[''])[0]})">
+            ${Object.keys(ASR_PROVIDERS).map(k => `<option ${k === t.provider ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${models.map(m => {
+            const meta = MODEL_TIER_META[m.tier] || { desc: m.note, recommended: false, icon: '◈' };
+            const isActive = t.model === m.model_id;
+            return `
+            <div class="tier-card ${isActive ? 'selected' : ''}" data-model-tier="${esc(m.tier)}" style="flex-direction:row;align-items:center;justify-content:space-between;padding:12px 14px;cursor:pointer;" onclick="${m.ready_locally ? `callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'Local Whisper',model:'${esc(m.model_id)}'})` : ''}">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <div style="width:32px;height:32px;border-radius:50%;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;font-size:14px;">${meta.icon}</div>
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <strong>${esc(m.tier)}</strong>
+                    ${meta.recommended ? '<span class="meta-pill green" style="font-size:10px;padding:1px 6px;">Recommended</span>' : ''}
+                  </div>
+                  <div style="font-size:12px;color:var(--fg-muted);">${esc(meta.desc)}</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${m.ready_locally
+                  ? (isActive
+                      ? '<span class="meta-pill green">Active</span><span style="font-size:12px;color:var(--green-text);font-weight:600;">● Ready</span>'
+                      : `<span style="font-size:12px;color:var(--green-text);font-weight:500;">● Ready</span><button class="btn btn-outline btn-sm" onclick="event.stopPropagation();callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'Local Whisper',model:'${esc(m.model_id)}'})">Use</button>`)
+                  : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();callIpc('download_whisper_model',{model:'${esc(m.model_id)}'})">Download</button>`}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+        <div id="transcription-active-footer" style="margin-top:12px;font-size:12px;color:var(--fg-muted);">Using ${esc(activeTierName)} for transcription</div>
+      </div>
+
+      ${isFull ? `
+      <div class="card">
+        <div class="card-title">Local Whisper Runtime Paths</div>
+        <div id="whisper-readiness-banner" style="font-size:12px;color:${w?.status === 'ready' ? 'var(--green-text)' : 'var(--amber-text)'};background:${w?.status === 'ready' ? 'var(--green-soft)' : 'var(--amber-soft)'};padding:8px 10px;border-radius:7px;margin-bottom:12px;">
           <strong>Status (${esc(w?.status || 'unknown')}):</strong> ${esc(w?.message || '')}
         </div>
-        ${t.provider.startsWith('Apple Speech') ? `<div style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:12px;">Warning: Apple Speech has no on-device en-US asset on this machine and may send audio to Apple servers. Use Local Whisper for 100% offline transcription.</div>` : ''}
         <div class="form-grid">
-          <div class="field"><label>Provider</label>
-            <select id="sel-asr-provider" onchange="callIpc('update_transcription',{provider:this.value,model:(ASR_PROVIDERS[this.value]||[''])[0]})">
-              ${Object.keys(ASR_PROVIDERS).map(k => `<option ${k === t.provider ? 'selected' : ''}>${esc(k)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field"><label>Current Model</label>
-            <select id="sel-asr-model" onchange="callIpc('update_transcription',{model:this.value})">
-              ${providerModels.map(m => `<option ${m === t.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-            </select>
-          </div>
           <div class="field"><label>Whisper Binary Path (CPU whisper-cli)</label>
             <input id="inp-whisper-bin" class="input mono" value="${esc(t.whisper_binary_path)}" onchange="callIpc('update_transcription',{whisper_binary_path:this.value})" />
           </div>
           <div class="field"><label>Whisper Models Directory</label>
             <input id="inp-whisper-dir" class="input mono" value="${esc(t.whisper_models_dir)}" onchange="callIpc('update_transcription',{whisper_models_dir:this.value})" />
           </div>
-          <div class="field"><label>Language</label>
-            <input class="input" value="${esc(t.language)}" onchange="callIpc('update_transcription',{language:this.value})" />
-          </div>
-          <div class="field"><label>Cloud API Key ${t.has_api_key ? `(${esc(t.api_key_masked)})` : '(Stored safely in secrets.json)'}</label>
-            <input class="input" type="password" placeholder="${t.has_api_key ? 'Enter new key to replace...' : 'Optional cloud provider key...'}" onchange="callIpc('update_transcription',{api_key:this.value});this.value=''" />
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">Local Whisper Model Presets</div>
-        <div class="tier-grid">
-          ${models.map(m => `
-            <div class="tier-card ${t.model === m.model_id ? 'selected' : ''}">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <strong>${esc(m.tier)}</strong>
-                <span class="meta-pill ${m.ready_locally ? 'green' : 'amber'}">${m.ready_locally ? 'Ready' : 'Not Downloaded'}</span>
-              </div>
-              <div class="mono">${esc(m.model_id)}</div>
-              <div style="font-size:11.5px;color:var(--fg-muted);">${esc(m.note)}</div>
-              <div style="display:flex;gap:6px;margin-top:4px;">
-                <button class="btn btn-outline btn-sm" onclick="callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'Local Whisper',model:'${esc(m.model_id)}'})">
-                  ${t.model === m.model_id ? 'Selected' : 'Use Model'}
-                </button>
-                ${m.ready_locally ? '' : `<button class="btn btn-primary btn-sm" onclick="callIpc('download_whisper_model',{model:'${esc(m.model_id)}'})">Download Model</button>`}
-              </div>
-            </div>
-          `).join('')}
         </div>
       </div>
 
@@ -1200,87 +1267,129 @@ function renderSettingsView() {
             </div>
           `;
         })()}
-      </div>`;
+      </div>` : ''}`;
   } else if (ui.settingsTab === 'summary') {
     const s = data.summary;
     const llama = ui.snapshot.llama || { status: 'missing_binary', installed_models: [], message: '' };
-    const ollama = ui.snapshot.ollama || { running: false, models: [], message: '' };
-    const isLocalLlm = s.provider === 'Built-in AI (Local LLM)' || s.provider === 'Built-in AI';
-    const isOllama = s.provider === 'Ollama';
-    const isCloud = !isLocalLlm && !isOllama;
+    const quickLangs = (s.quick_languages && s.quick_languages.length ? s.quick_languages : ['English', 'Indonesian', 'Mandarin']).slice(0, 5);
+    const activeProvNorm = (s.provider === 'Built-in AI (Local LLM)' || s.provider === 'Built-in AI') ? 'Built-in AI' : (s.provider === 'Anthropic' ? 'Claude' : s.provider);
     const ggufNames = [...new Set([
       ...(llama.installed_models || []).map(m => m.name),
-      ...(SUMMARY_PROVIDERS['Built-in AI (Local LLM)'] || []),
+      ...(SUMMARY_PROVIDERS['Built-in AI'] || []),
       s.model,
     ].filter(Boolean))];
-    const ollamaNames = [...new Set([
-      ...(ollama.models || []),
-      ...(SUMMARY_PROVIDERS['Ollama'] || []),
-      s.model,
-    ].filter(Boolean))];
-    const modelOptions = isLocalLlm
-      ? ggufNames.map(name => {
-          const info = (llama.installed_models || []).find(im => im.name === name);
-          const tag = info
-            ? (info.valid_gguf ? ` (${(info.size_bytes / (1024 * 1024)).toFixed(0)} MB • GGUF OK)` : ' (INVALID GGUF)')
-            : ' (not installed)';
-          return `<option value="${esc(name)}" ${name === s.model ? 'selected' : ''}>${esc(name)}${tag}</option>`;
-        }).join('')
-      : (isOllama ? ollamaNames : (SUMMARY_PROVIDERS[s.provider] || [s.model]))
-          .map(m => `<option value="${esc(m)}" ${m === s.model ? 'selected' : ''}>${esc(m)}</option>`).join('');
 
     body = `
       <div class="card">
-        <div class="card-title">Auto Summary & Language</div>
-        <div class="toggle-row">
-          <div><strong>Auto Summary</strong><div style="font-size:12px;color:var(--fg-muted);">Automatically generate structured notes after transcription completes.</div></div>
-          ${renderSwitch('sw-auto-summary', s.auto_summary, "callIpc('update_summary_config',{auto_summary:this.checked})", 'Auto Summary')}
-        </div>
-        <div style="margin-top:10px;">
-          <div style="font-size:12px;font-weight:500;color:var(--fg-secondary);margin-bottom:6px;">Summary Language Quick-Switch</div>
-          <div class="chip-row">
-            ${SUMMARY_LANGUAGES.map(l => `<button class="chip ${s.summary_language === l ? 'active' : ''}" onclick="callIpc('update_summary_config',{summary_language:'${l}'})">${l}</button>`).join('')}
+        <div class="toggle-row" style="border:none;padding:0;">
+          <div>
+            <strong>Auto Summary</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Auto Generating summary after meeting completion(Stopping)</div>
           </div>
+          ${renderSwitch('sw-auto-summary', s.auto_summary, "callIpc('update_summary_config',{auto_summary:this.checked})", 'Auto Summary')}
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">AI Provider Families</div>
-        <div class="chip-row" style="margin-bottom:12px;">
-          ${Object.keys(SUMMARY_PROVIDERS).map(p => `<button class="chip ${s.provider === p || (p === 'Built-in AI (Local LLM)' && s.provider === 'Built-in AI') ? 'active' : ''}" data-summary-provider="${esc(p)}" onclick="callIpc('update_summary_config',{provider:'${esc(p)}',model:SUMMARY_PROVIDERS['${esc(p)}'][0]})">${esc(p)}</button>`).join('')}
+        <div class="card-title" style="margin-bottom:4px;">Summary Language</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:8px;">Recently used languages appear as quick-switch options in the summary generator. The transcription language always appears first regardless of this list.</div>
+        <div style="font-size:12px;font-weight:500;color:var(--fg-secondary);margin-bottom:8px;">Quick-switch options in the summary generator (max 5)</div>
+        <div class="chip-row" style="align-items:center;">
+          ${quickLangs.map(l => `<button class="chip ${s.summary_language === l ? 'active' : ''}" onclick="callIpc('update_summary_config',{summary_language:'${esc(l)}'})">${esc(l)}</button>`).join('')}
+          ${quickLangs.length < 5 ? `<button class="btn btn-outline btn-sm" id="btn-add-language" onclick="ui.showAddLanguage=!ui.showAddLanguage;renderMain()">+ Add language</button>` : ''}
         </div>
+        ${ui.showAddLanguage ? `
+          <div style="display:flex;gap:8px;margin-top:8px;">
+            <select id="sel-add-lang" style="max-width:180px;">
+              ${SUMMARY_LANGUAGES.filter(l => !quickLangs.includes(l)).map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')}
+            </select>
+            <button class="btn btn-primary btn-sm" onclick="addQuickLanguage()">Add</button>
+          </div>` : ''}
+      </div>
 
-        ${isLocalLlm ? `
-          <div id="llama-readiness-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;background:${llama.status === 'ready' ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${llama.status === 'ready' ? 'var(--green-text)' : 'var(--amber-text)'};">
-            <strong>Local LLM (${esc(llama.status)}):</strong> ${esc(llama.message)}
-          </div>
-        ` : ''}
+      <div style="margin-top:14px;margin-bottom:8px;">
+        <div style="font-size:14px;font-weight:600;">AI Provider</div>
+        <div style="font-size:12px;color:var(--fg-muted);">Choose your AI provider for summary generation</div>
+      </div>
+      <div id="ai-provider-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
+        ${REFERENCE_SUMMARY_PROVIDERS.map(prov => {
+          const selected = activeProvNorm === prov.id;
+          const ipcProv = prov.id === 'Built-in AI' ? 'Built-in AI (Local LLM)' : prov.id;
+          const defaultM = (SUMMARY_PROVIDERS[prov.id] || [s.model])[0];
+          return `
+          <div class="tier-card ${selected ? 'selected' : ''}" data-summary-provider="${esc(prov.id)}" style="padding:12px;cursor:pointer;gap:6px;" onclick="callIpc('update_summary_config',{provider:'${esc(ipcProv)}',model:'${esc(defaultM)}'})">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span style="width:26px;height:26px;border-radius:6px;background:var(--bg-muted);display:inline-flex;align-items:center;justify-content:center;font-size:13px;">${prov.icon}</span>
+                <strong>${esc(prov.name)}</strong>
+              </div>
+              <span style="width:14px;height:14px;border-radius:50%;border:2px solid ${selected ? 'var(--accent)' : 'var(--border)'};background:${selected ? 'var(--accent)' : 'transparent'};display:inline-block;"></span>
+            </div>
+            <div style="font-size:11.5px;color:var(--fg-muted);">${esc(prov.subtitle)}</div>
+            <div style="display:flex;gap:8px;margin-top:4px;font-size:11px;">
+              <button class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="event.stopPropagation();ui.aboutProviderInfo=REFERENCE_SUMMARY_PROVIDERS.find(x=>x.id==='${esc(prov.id)}');renderModal()">About this provider</button>
+              <button class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" data-configure-provider="${esc(prov.id)}" onclick="event.stopPropagation();openModelsPage('${esc(prov.id)}')">Configure provider</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
 
-        ${isOllama ? `
-          <div id="ollama-status-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:${ollama.running ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${ollama.running ? 'var(--green-text)' : 'var(--amber-text)'};">
-            <span><strong>Ollama:</strong> ${esc(ollama.message)}</span>
-            <button class="btn btn-outline btn-sm" id="btn-refresh-ollama" onclick="callIpc('refresh_ollama_models',{})">Refresh Ollama Models</button>
-          </div>
-        ` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div>
+          <div style="font-size:14px;font-weight:600;">Summary Templates</div>
+          <div style="font-size:12px;color:var(--fg-muted);">Choose how your meeting summaries are structured</div>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn btn-outline btn-sm" onclick="callIpc('import_template',{})">Import</button>
+          <button class="btn btn-primary btn-sm" onclick="createNewTemplatePrompt()">New</button>
+        </div>
+      </div>
+      <div id="summary-templates-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px;">
+        ${data.templates.map(t => {
+          const isSel = t.id === data.selected_template_id;
+          const menuOpen = ui.openTemplateMenuId === t.id;
+          return `
+          <div class="tier-card ${isSel ? 'selected' : ''}" data-template-card="${esc(t.id)}" style="padding:12px;position:relative;cursor:pointer;" onclick="callIpc('update_summary_config',{selected_template_id:'${esc(t.id)}'})">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span title="Drag handle" style="color:var(--fg-muted);cursor:grab;">⋮⋮</span>
+                <strong>${esc(t.name)}</strong>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${isSel ? '<span style="width:16px;height:16px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-size:10px;">✓</span>' : ''}
+                <button class="btn btn-outline btn-sm" style="padding:1px 6px;font-size:12px;" onclick="event.stopPropagation();ui.openTemplateMenuId=ui.openTemplateMenuId==='${esc(t.id)}'?null:'${esc(t.id)}';renderMain()">…</button>
+              </div>
+            </div>
+            <div style="font-size:11.5px;color:var(--fg-muted);margin-top:4px;">${esc(t.description)}</div>
+            ${menuOpen ? `
+              <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);display:flex;gap:6px;flex-wrap:wrap;" onclick="event.stopPropagation()">
+                <button class="btn btn-outline btn-sm" onclick="ui.viewingTemplateId='${esc(t.id)}';ui.openTemplateMenuId=null;renderModal()">View template</button>
+                <button class="btn btn-outline btn-sm" onclick="ui.openTemplateMenuId=null;callIpc('duplicate_template',{id:'${esc(t.id)}'})">Make a copy</button>
+                <button class="btn btn-outline btn-sm" onclick="ui.openTemplateMenuId=null;callIpc('export_template',{id:'${esc(t.id)}'})">Export template</button>
+                ${t.built_in ? '' : `<button class="btn btn-danger btn-sm" onclick="ui.openTemplateMenuId=null;callIpc('delete_template',{id:'${esc(t.id)}'})">Delete</button>`}
+              </div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>
 
-        ${isCloud && !s.has_api_key ? `
-          <div id="cloud-unconfigured-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--amber-soft);color:var(--amber-text);">
-            <span><strong>${esc(s.provider)} not configured:</strong> Add an API key below (stored in 0600 secrets file, never logged) or switch to Built-in AI (Local LLM).</span>
-            <button class="btn btn-outline btn-sm" onclick="callIpc('update_summary_config',{provider:'Built-in AI (Local LLM)',model:'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf'})">Use Local LLM</button>
-          </div>
-        ` : ''}
-
+      ${isFull ? `
+      <div class="card">
+        <div class="card-title">Local LLM Runtime &amp; GGUF Models</div>
+        <div id="llama-readiness-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;background:${llama.status === 'ready' ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${llama.status === 'ready' ? 'var(--green-text)' : 'var(--amber-text)'};">
+          <strong>Local LLM (${esc(llama.status)}):</strong> ${esc(llama.message)}
+        </div>
         <div class="form-grid">
           <div class="field"><label>Model</label>
             <div style="display:flex;gap:8px;align-items:center;">
               <select id="sel-summary-model" style="flex:1;" onchange="callIpc('update_summary_config',{model:this.value})">
-                ${modelOptions}
+                ${ggufNames.map(name => {
+                  const info = (llama.installed_models || []).find(im => im.name === name);
+                  const tag = info ? (info.valid_gguf ? ` (${(info.size_bytes / (1024 * 1024)).toFixed(0)} MB • GGUF OK)` : ' (INVALID GGUF)') : ' (not installed)';
+                  return `<option value="${esc(name)}" ${name === s.model ? 'selected' : ''}>${esc(name)}${tag}</option>`;
+                }).join('')}
               </select>
-              ${isLocalLlm ? `<button class="btn btn-outline btn-sm" id="btn-download-gguf" onclick="callIpc('download_gguf_model',{model:document.getElementById('sel-summary-model').value})">Download Model</button>` : ''}
+              <button class="btn btn-outline btn-sm" id="btn-download-gguf" onclick="callIpc('download_gguf_model',{model:document.getElementById('sel-summary-model').value})">Download Model</button>
             </div>
-          </div>
-          <div class="field"><label>API Key ${s.has_api_key ? `(${esc(s.api_key_masked)})` : '(Stored in 0600 secrets, never logged)'}</label>
-            <input class="input" id="inp-summary-api-key" type="password" placeholder="${s.has_api_key ? 'Enter new key to replace...' : 'Optional API key...'}" onchange="callIpc('update_summary_config',{api_key:this.value});this.value=''" />
           </div>
           <div class="field"><label>Llama CLI Binary Path (CPU build)</label>
             <input class="input" id="inp-llama-bin" value="${esc(s.llama_binary_path || '')}" onchange="callIpc('update_summary_config',{llama_binary_path:this.value})" />
@@ -1288,93 +1397,108 @@ function renderSettingsView() {
           <div class="field"><label>GGUF Model Directory</label>
             <input class="input" id="inp-llama-dir" value="${esc(s.llama_models_dir || '')}" onchange="callIpc('update_summary_config',{llama_models_dir:this.value})" />
           </div>
-          <div class="field"><label>Ollama Endpoint</label>
-            <input class="input" value="${esc(s.ollama_endpoint)}" onchange="callIpc('update_summary_config',{ollama_endpoint:this.value})" />
-          </div>
-          <div class="field"><label>Custom / OpenAI-Compatible Endpoint</label>
-            <input class="input" value="${esc(s.custom_endpoint)}" onchange="callIpc('update_summary_config',{custom_endpoint:this.value})" />
-          </div>
         </div>
-        <div style="margin-top:8px;font-size:11.5px;color:var(--fg-muted);">Cancel-drain timeout: ${s.cancel_drain_timeout_secs || 35}s • Installed GGUF files: ${(llama.installed_models || []).length}</div>
-      </div>
-
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <div class="card-title" style="margin:0;">Summary Templates</div>
-          <div class="toolbar-group">
-            <button class="btn btn-outline btn-sm" onclick="callIpc('import_template',{})">Import</button>
-            <button class="btn btn-primary btn-sm" onclick="createNewTemplatePrompt()">+ New</button>
-          </div>
-        </div>
-        ${data.templates.map(t => `
-          <div class="toggle-row">
-            <div>
-              <strong>${esc(t.name)}</strong> ${t.id === data.selected_template_id ? '<span class="meta-pill green">Active</span>' : ''}
-              <div style="font-size:12px;color:var(--fg-muted);">${esc(t.description)} (${t.sections.length} sections)</div>
-            </div>
-            <div class="toolbar-group">
-              <button class="btn btn-outline btn-sm" onclick="ui.viewingTemplateId='${esc(t.id)}';renderModal()">View</button>
-              <button class="btn btn-outline btn-sm" onclick="callIpc('duplicate_template',{id:'${esc(t.id)}'})">Make a copy</button>
-              <button class="btn btn-outline btn-sm" onclick="callIpc('export_template',{id:'${esc(t.id)}'})">Export</button>
-              ${t.built_in ? '' : `<button class="btn btn-danger btn-sm" onclick="callIpc('delete_template',{id:'${esc(t.id)}'})">Delete</button>`}
-            </div>
-          </div>
-        `).join('')}
-      </div>`;
+      </div>` : ''}`;
   } else if (ui.settingsTab === 'pro') {
     const p = data.pro;
     body = `
       <div class="card">
-        <div class="card-title">PRO Features</div>
+        <div class="card-title" style="margin-bottom:2px;">PRO Features</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Unlock advanced features with a PRO license</div>
         <div class="toggle-row">
-          <div><strong>Speaker Diarization</strong><div style="font-size:12px;color:var(--fg-muted);">Identify speakers and preserve hand-edited labels across re-transcriptions.</div></div>
+          <div>
+            <strong>Speaker Diarization</strong> <span class="pro-badge">PRO</span> <span class="meta-pill blue" style="font-size:10px;padding:1px 6px;">Beta</span>
+            <div style="font-size:12px;color:var(--fg-muted);">Know who said what. Meetily detects each voice in your recording automatically. You listen, add names, and your transcript comes out labelled by speaker.</div>
+          </div>
           ${renderSwitch('sw-diarization', p.diarization_enabled, "callIpc('update_pro_config',{diarization_enabled:this.checked})", 'Speaker Diarization')}
         </div>
         <div class="toggle-row">
-          <div><strong>Meeting Detection</strong><div style="font-size:12px;color:var(--fg-muted);">Monitor active calls while ignoring ${data.recordings.ignored_apps.length} configured recording apps.</div></div>
+          <div>
+            <strong>Meeting Detection</strong> <span class="pro-badge">PRO</span>
+            <div style="font-size:12px;color:var(--fg-muted);">Automatically detect when meeting apps use your microphone</div>
+          </div>
           ${renderSwitch('sw-meeting-detection', p.meeting_detection_enabled, "callIpc('update_pro_config',{meeting_detection_enabled:this.checked})", 'Meeting Detection')}
-        </div>
-        <div class="toggle-row">
-          <div><strong>Integrations & Local Agent API</strong><div style="font-size:12px;color:var(--fg-muted);">Manage scoped API keys, webhooks, pairing, and audit log (port ${data.gateway.port}).</div></div>
-          <button class="btn btn-outline btn-sm" onclick="ui.showIntegrationsModal=true;renderModal()">Open Integrations</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">Local Build License (Independent Recreation)</div>
-        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">This is an independent local build; no third-party vendor license is emulated or validated. You may optionally store a local key in the 0600 secrets file.</div>
-        <div class="toggle-row">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
           <div>
-            <strong>Stored Local Key</strong>
-            <div class="mono" id="license-key-display" style="margin-top:2px;">${ui.revealedLicenseKey !== null ? esc(ui.revealedLicenseKey) : (p.has_license_key ? esc(p.license_key_masked) : 'No local key stored')}</div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:14px;">Integrations</strong>
+              <span class="meta-pill amber" style="font-size:10px;padding:1px 6px;">PRO</span>
+            </div>
+            <div style="font-size:12px;color:var(--fg-muted);">Connect Jira, Notion, Claude Desktop and more. Each one gets only the permissions you approve, and you can take them back at any time.</div>
           </div>
-          <div class="toolbar-group">
-            <button class="btn btn-outline btn-sm" id="btn-reveal-license" onclick="toggleRevealLicense()" ${p.has_license_key ? '' : 'disabled'}>${ui.revealedLicenseKey !== null ? 'Hide' : 'Reveal'}</button>
-            <button class="btn btn-outline btn-sm" id="btn-copy-license" onclick="callIpc('copy_license_key',{})" ${p.has_license_key ? '' : 'disabled'}>Copy</button>
-          </div>
+          <button class="btn btn-primary btn-sm" id="btn-integrations-turn-on" onclick="ui.showIntegrationsModal=true;renderModal()">Turn on</button>
         </div>
-        <div style="display:flex;gap:8px;margin-top:10px;">
+      </div>
+
+      <div class="card">
+        <div class="card-title">License Key</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:6px;">Current License Key</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+          <input id="license-key-display" class="input mono" style="flex:1;" readonly value="${ui.revealedLicenseKey !== null ? esc(ui.revealedLicenseKey) : (p.has_license_key ? esc(p.license_key_masked) : 'No local key stored')}" />
+          <button class="btn btn-outline btn-sm" title="Lock" onclick="ui.editLicenseUnlocked=!ui.editLicenseUnlocked;renderMain()">🔒</button>
+          <button class="btn btn-outline btn-sm" id="btn-reveal-license" title="Reveal" onclick="toggleRevealLicense()" ${p.has_license_key ? '' : 'disabled'}>${ui.revealedLicenseKey !== null ? 'Hide' : '👁'}</button>
+          <button class="btn btn-outline btn-sm" id="btn-copy-license" title="Copy" onclick="callIpc('copy_license_key',{})" ${p.has_license_key ? '' : 'disabled'}>📋</button>
+          <button class="btn btn-outline btn-sm" id="btn-unlock-license" onclick="ui.editLicenseUnlocked=!ui.editLicenseUnlocked;renderMain()">Unlock to edit</button>
+        </div>
+        ${ui.editLicenseUnlocked ? `
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
           <input id="inp-local-license" class="input" type="password" style="flex:1;" placeholder="Enter optional local build key to store in secrets.json..." />
           <button class="btn btn-primary btn-sm" onclick="saveLocalLicenseKey()">Save Local Key</button>
           ${p.has_license_key ? `<button class="btn btn-outline btn-sm" onclick="clearLocalLicenseKey()">Clear</button>` : ''}
+        </div>` : ''}
+
+        <div id="pro-license-active-panel" style="background:var(--green-soft);color:var(--green-text);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+          <div style="font-weight:700;font-size:13.5px;margin-bottom:2px;">PRO License Active</div>
+          <div style="font-size:12px;margin-bottom:10px;">Your PRO features are currently active</div>
+          <div class="form-grid" style="font-size:12px;">
+            <div><strong>Time Remaining</strong><div>Local Build (No vendor license emulated)</div></div>
+            <div><strong>Generated On</strong><div>${esc(p.license_generated_on)}</div></div>
+            <div><strong>Activated On</strong><div>${esc(p.license_activated_on)}</div></div>
+            <div><strong>Expires On</strong><div>${esc(p.license_expiry)}</div></div>
+          </div>
         </div>
-        <div class="form-grid" style="margin-top:12px;font-size:12.5px;">
-          <div><span style="color:var(--fg-muted);">Status:</span> <strong>${esc(p.license_status)}</strong></div>
-          <div><span style="color:var(--fg-muted);">Build:</span> ${esc(p.license_generated_on)}</div>
-          <div><span style="color:var(--fg-muted);">Saved On:</span> ${esc(p.license_activated_on)}</div>
-          <div><span style="color:var(--fg-muted);">Expiry:</span> ${esc(p.license_expiry)}</div>
+
+        <div style="font-size:12px;margin-bottom:8px;">
+          <strong>Unlocked PRO Features:</strong>
+          <ul style="margin:4px 0 0 18px;color:var(--fg-secondary);">
+            <li>Speaker Diarization (WeSpeaker ResNet34 ONNX)</li>
+            <li>Automatic Meeting Detection &amp; Auto-Record Delays</li>
+            <li>Floating Recording Pill &amp; Global Shortcut</li>
+            <li>Integrations &amp; Local Agent API Gateway</li>
+          </ul>
         </div>
-        <div class="meta-row" style="margin-top:12px;">
-          <span class="meta-pill green">Local Recreation Features: Speaker Diarization UI • Auto Detect Config • Parakeet Preset • Custom Words • Integrations</span>
-          <span class="meta-pill">Base Features: Local Notes • Templates • Markdown/PDF/DOCX/JSON/TXT Export</span>
+        <div style="font-size:12px;">
+          <strong>Free Tier Access:</strong>
+          <ul style="margin:4px 0 0 18px;color:var(--fg-secondary);">
+            <li>Local Notes &amp; Whisper Transcription</li>
+            <li>Summary Templates &amp; Local LLM Summaries</li>
+            <li>Markdown/PDF/DOCX/JSON/TXT Export</li>
+          </ul>
         </div>
       </div>`;
   } else {
-    // Full Mode Advanced tab
+    // Full Mode Advanced tab (now also hosts Workspace Mode card so Simple General stays reference-clean)
     const t = data.transcription;
     const r = data.recordings;
     const n = data.notifications;
     body = `
+      <div class="card">
+        <div class="card-title">Interface Mode</div>
+        <div class="toggle-row" style="border:none;padding:0;">
+          <div>
+            <strong>Workspace Mode</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Simple matches Meetily Pro v1.11.2. Full exposes Speaker Profiles, Templates, Integrations &amp; API, and Advanced controls.</div>
+          </div>
+          <div class="segmented" id="ui-mode-segmented">
+            <button class="seg-btn ${data.ui_mode === 'simple' ? 'active' : ''}" data-mode="simple" onclick="callIpc('set_ui_mode',{mode:'simple'})">Simple</button>
+            <button class="seg-btn ${data.ui_mode === 'full' ? 'active' : ''}" data-mode="full" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button>
+          </div>
+        </div>
+      </div>
       <div class="stat-grid">
         <div class="stat-card"><div class="stat-val">${usage.meeting_count}</div><div class="stat-lbl">Meetings</div></div>
         <div class="stat-card"><div class="stat-val">${fmtDur(usage.total_recording_seconds)}</div><div class="stat-lbl">Recorded</div></div>
@@ -1422,6 +1546,130 @@ function renderSettingsView() {
     </div>
     ${body}
   </div></div>`;
+}
+
+function openModelsPage(providerHint) {
+  if (providerHint) ui.connectProviderDefault = providerHint;
+  ui.nav = 'models';
+  renderMain();
+}
+
+function toggleProviderMenu(pid) {
+  ui.openProviderMenuId = ui.openProviderMenuId === pid ? null : pid;
+  renderMain();
+}
+
+function addQuickLanguage() {
+  const sel = document.getElementById('sel-add-lang');
+  if (!sel || !sel.value) return;
+  const cur = (ui.snapshot.data.summary.quick_languages || ['English', 'Indonesian', 'Mandarin']).slice(0, 5);
+  if (!cur.includes(sel.value) && cur.length < 5) {
+    cur.push(sel.value);
+    ui.showAddLanguage = false;
+    callIpc('update_summary_config', { quick_languages: cur });
+  }
+}
+
+function renderModelsPage() {
+  const { data, llama, whisper } = ui.snapshot;
+  const s = data.summary;
+  const t = data.transcription;
+  const providers = s.connected_providers || [];
+  const summaryModelChoices = [...new Set([
+    ...(llama?.installed_models || []).map(m => m.name),
+    ...providers.map(p => p.default_model),
+    s.model,
+    s.light_model,
+    'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
+    'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf',
+  ].filter(Boolean))];
+  const asrModelChoices = [...new Set([
+    ...(whisper?.installed_models || []).map(m => m.name),
+    t.model,
+    'ggml-tiny.en.bin',
+    'ggml-base.en.bin',
+    'ggml-large-v3-turbo.bin',
+  ].filter(Boolean))];
+
+  return `<div class="page-wrap"><div class="page-inner" id="models-page">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+      <button class="btn btn-outline btn-sm" id="btn-models-back" onclick="openSettingsTab('summary')">←</button>
+      <div class="page-title" style="margin:0;">Models</div>
+    </div>
+
+    <div class="card" id="models-defaults-card">
+      <div class="card-title">Defaults</div>
+      <div class="toggle-row">
+        <div><strong>Default model</strong> <span title="Model used for meeting summaries" style="color:var(--fg-muted);cursor:help;">ⓘ</span></div>
+        <select id="sel-default-model" style="max-width:260px;" onchange="callIpc('set_default_models',{default_model:this.value})">
+          ${summaryModelChoices.map(m => `<option value="${esc(m)}" ${m === s.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="toggle-row">
+        <div><strong>Light model</strong> <span title="Fast/lightweight model for quick tasks" style="color:var(--fg-muted);cursor:help;">ⓘ</span></div>
+        <select id="sel-light-model" style="max-width:260px;" onchange="callIpc('set_default_models',{light_model:this.value})">
+          ${summaryModelChoices.map(m => `<option value="${esc(m)}" ${m === s.light_model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="toggle-row" style="border:none;">
+        <div><strong>Transcription model</strong> <span title="Local Whisper model used for speech transcription" style="color:var(--fg-muted);cursor:help;">ⓘ</span></div>
+        <select id="sel-transcription-model" style="max-width:260px;" onchange="callIpc('set_default_models',{transcription_model:this.value})">
+          ${asrModelChoices.map(m => `<option value="${esc(m)}" ${m === t.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+
+    <div class="card" id="models-providers-list">
+      <div class="card-title">Providers</div>
+      ${providers.map(p => {
+        const meta = REFERENCE_SUMMARY_PROVIDERS.find(x => x.id === p.provider) || { icon: '◈' };
+        const menuOpen = ui.openProviderMenuId === p.id;
+        const ipcProv = p.provider === 'Built-in AI' ? 'Built-in AI (Local LLM)' : p.provider;
+        return `
+        <div class="toggle-row" data-provider-row="${esc(p.id)}" style="flex-direction:column;align-items:stretch;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div style="width:30px;height:30px;border-radius:8px;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;font-size:14px;">${meta.icon}</div>
+              <div>
+                <strong>${esc(p.display_name)}</strong>
+                <div style="font-size:11.5px;color:var(--fg-muted);">${esc(p.account_label)}</div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div style="display:flex;align-items:center;gap:6px;min-width:96px;" title="Real reported usage">
+                <div class="vu-track" style="width:60px;"><div class="vu-fill" style="width:${p.usage_percent || 0}%"></div></div>
+                <span class="mono" style="font-size:11px;">${esc(p.usage_label || '0%')}</span>
+              </div>
+              <button class="btn btn-outline btn-sm" id="btn-provider-menu-${esc(p.id)}" onclick="ui.openProviderMenuId=ui.openProviderMenuId==='${esc(p.id)}'?null:'${esc(p.id)}';renderMain()">…</button>
+            </div>
+          </div>
+          ${menuOpen ? `
+            <div id="provider-menu-${esc(p.id)}" style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;padding-top:4px;">
+              <button class="btn btn-outline btn-sm" onclick="ui.connectProviderDefault='${esc(p.provider)}';ui.showConnectProviderModal=true;ui.openProviderMenuId=null;renderModal()">Configure</button>
+              <button class="btn btn-outline btn-sm" onclick="ui.openProviderMenuId=null;callIpc('set_default_models',{provider:'${esc(ipcProv)}',default_model:'${esc(p.default_model)}'})">Set as default</button>
+              <button class="btn btn-outline btn-sm" onclick="ui.openProviderMenuId=null;callIpc('set_default_models',{light_model:'${esc(p.default_model)}'})">Set as light model</button>
+              <button class="btn btn-danger btn-sm" onclick="ui.openProviderMenuId=null;callIpc('remove_provider',{id:'${esc(p.id)}'})">Remove provider</button>
+            </div>` : ''}
+        </div>`;
+      }).join('')}
+      <div style="padding-top:10px;">
+        <button class="btn btn-outline btn-sm" id="btn-connect-provider" style="width:100%;justify-content:center;" onclick="ui.showConnectProviderModal=true;renderModal()">+ Connect</button>
+      </div>
+    </div>
+  </div></div>`;
+}
+
+async function submitConnectProvider() {
+  const provider = document.getElementById('inp-conn-provider')?.value || 'OpenAI';
+  const account_label = document.getElementById('inp-conn-account')?.value || '';
+  const api_key = document.getElementById('inp-conn-key')?.value || '';
+  const endpoint = document.getElementById('inp-conn-endpoint')?.value || '';
+  const model = document.getElementById('inp-conn-model')?.value || '';
+  const resp = await callIpc('connect_provider', { provider, account_label, api_key, endpoint, model });
+  if (resp.ok) {
+    ui.showConnectProviderModal = false;
+    renderModal();
+  }
 }
 
 function renderSpeakersPage() {
@@ -1508,6 +1756,7 @@ function renderMain() {
   if (ui.nav === 'home') el.innerHTML = renderHomeWorkspace();
   else if (ui.nav === 'meetings') el.innerHTML = renderMeetingWorkspace();
   else if (ui.nav === 'settings') el.innerHTML = renderSettingsView();
+  else if (ui.nav === 'models') el.innerHTML = renderModelsPage();
   else if (ui.nav === 'speakers') el.innerHTML = renderSpeakersPage();
   else if (ui.nav === 'templates') { ui.settingsTab = 'summary'; el.innerHTML = renderSettingsView(); }
   else if (ui.nav === 'integrations') el.innerHTML = `<div class="page-wrap"><div class="page-inner"><div class="page-title">Integrations & API</div>${renderIntegrationsContent()}</div></div>`;
@@ -1535,6 +1784,53 @@ function renderTranscriptSlot() {
 
 function renderModal() {
   const slot = document.getElementById('modal-slot');
+  if (ui.showConnectProviderModal) {
+    const defProv = ui.connectProviderDefault || 'OpenAI';
+    slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.showConnectProviderModal=false;renderModal()}">
+      <div class="modal" id="connect-provider-modal">
+        <div style="font-size:16px;font-weight:700;margin-bottom:8px;">Connect Provider</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:12px;">API keys are stored in the 0600 secrets file, never shown again after saving, and never logged.</div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="field"><label>Provider</label>
+            <select id="inp-conn-provider">
+              ${['OpenAI', 'Claude', 'Groq', 'OpenRouter', 'Ollama', 'Custom', 'Built-in AI'].map(p => `<option value="${esc(p)}" ${p === defProv ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Account label</label>
+            <input id="inp-conn-account" class="input" placeholder="e.g. work@company.com or Personal" />
+          </div>
+          <div class="field"><label>API Key</label>
+            <input id="inp-conn-key" class="input" type="password" placeholder="Paste API key (stored in 0600 secrets)..." />
+          </div>
+          <div class="field"><label>Default Model (optional)</label>
+            <input id="inp-conn-model" class="input" placeholder="e.g. gpt-4o-mini" />
+          </div>
+          <div class="field"><label>Endpoint URL (for Ollama / Custom)</label>
+            <input id="inp-conn-endpoint" class="input" placeholder="https://api.openai.com/v1" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn btn-outline btn-sm" onclick="ui.showConnectProviderModal=false;renderModal()">Cancel</button>
+          <button class="btn btn-primary btn-sm" id="btn-submit-connect-provider" onclick="submitConnectProvider()">Connect</button>
+        </div>
+      </div>
+    </div>`;
+    return;
+  }
+  if (ui.aboutProviderInfo) {
+    const info = ui.aboutProviderInfo;
+    slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.aboutProviderInfo=null;renderModal()}">
+      <div class="modal" id="about-provider-modal">
+        <div style="font-size:16px;font-weight:700;margin-bottom:6px;">${esc(info.name)}</div>
+        <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:12px;">${esc(info.about)}</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn btn-outline btn-sm" onclick="ui.aboutProviderInfo=null;renderModal()">Close</button>
+          <button class="btn btn-primary btn-sm" onclick="const id=ui.aboutProviderInfo.id;ui.aboutProviderInfo=null;renderModal();openModelsPage(id)">Configure provider</button>
+        </div>
+      </div>
+    </div>`;
+    return;
+  }
   if (ui.showAbout) {
     slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.showAbout=false;renderModal()}">
       <div class="modal" id="about-modal">

@@ -1,11 +1,10 @@
 use crate::audio::find_binary;
-use crate::engine::format_duration;
+use crate::engine::{format_concise_helper_error, format_duration, sanitized_helper_command};
 use crate::models::{DiarizationReadiness, ProConfig, SpeakerProfile, TranscriptSegment};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const DEFAULT_DIARIZATION_THRESHOLD: f32 = 0.75;
 pub const MIN_ONNX_MODEL_SIZE_BYTES: u64 = 1_048_576; // 1 MiB minimum
@@ -89,7 +88,7 @@ pub fn check_diarization_readiness(
         };
     }
 
-    let ort_check = Command::new(&py)
+    let ort_check = sanitized_helper_command(&py)
         .args(["-c", "import onnxruntime, numpy"])
         .output();
     let onnxruntime_available = ort_check
@@ -101,6 +100,11 @@ pub fn check_diarization_readiness(
             .ok()
             .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
             .unwrap_or_else(|| "cannot execute python".into());
+        let concise = format_concise_helper_error(
+            &format!("ONNX Runtime or NumPy unavailable in '{}'", py.display()),
+            &err_detail,
+            None,
+        );
         return DiarizationReadiness {
             status: "missing_onnxruntime".to_string(),
             python_exists: true,
@@ -110,10 +114,7 @@ pub fn check_diarization_readiness(
             python_path: py.to_string_lossy().to_string(),
             model_path: model.to_string_lossy().to_string(),
             threshold,
-            message: format!(
-                "ONNX Runtime or NumPy is missing in '{}': {err_detail}",
-                py.display()
-            ),
+            message: concise,
         };
     }
 
@@ -177,7 +178,7 @@ pub fn download_diarization_model(model_path: &Path) -> Result<(PathBuf, u64), S
     let part = model_path.with_extension("onnx.part");
     let _ = fs::remove_file(&part);
 
-    let out = Command::new("curl")
+    let out = sanitized_helper_command("curl")
         .args(["-fL", "--retry", "2", "-o"])
         .arg(&part)
         .arg(WESPEAKER_ONNX_DOWNLOAD_URL)
@@ -263,7 +264,7 @@ fn convert_to_16k_mono_wav(input: &Path, output: &Path) -> Result<(), String> {
     let ffmpeg = find_binary("ffmpeg").ok_or_else(|| {
         "ffmpeg not found; required to convert audio to 16 kHz mono WAV".to_string()
     })?;
-    let out = Command::new(ffmpeg)
+    let out = sanitized_helper_command(ffmpeg)
         .args(["-y", "-i"])
         .arg(input)
         .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
@@ -531,7 +532,7 @@ pub fn diarize_meeting_segments(
         serde_json::to_vec(&helper_in).map_err(|e| format!("Serialize segments failed: {e}"))?;
     fs::write(&segs_json, &json_bytes).map_err(|e| format!("Write segments JSON failed: {e}"))?;
 
-    let out = Command::new(&readiness.python_path)
+    let out = sanitized_helper_command(&readiness.python_path)
         .arg(&script_path)
         .args(["--audio"])
         .arg(&wav_16k)
@@ -550,19 +551,27 @@ pub fn diarize_meeting_segments(
     let stdout_str = String::from_utf8_lossy(&out.stdout);
     let stderr_str = String::from_utf8_lossy(&out.stderr);
 
-    let parsed: HelperResponse = serde_json::from_str(stdout_str.trim()).map_err(|e| {
-        format!(
-            "Diarization helper failed (exit {:?}): {} {}",
-            out.status.code(),
-            e,
-            stderr_str.trim()
+    let parsed: HelperResponse = serde_json::from_str(stdout_str.trim()).map_err(|_| {
+        format_concise_helper_error(
+            &format!("Diarization helper failed (exit {:?})", out.status.code()),
+            if stderr_str.trim().is_empty() {
+                stdout_str.trim()
+            } else {
+                stderr_str.trim()
+            },
+            Some(work_dir),
         )
     })?;
 
     if !parsed.ok {
-        return Err(parsed
+        let raw_err = parsed
             .error
-            .unwrap_or_else(|| format!("Diarization helper exited with {:?}", out.status.code())));
+            .unwrap_or_else(|| format!("exit {:?}", out.status.code()));
+        return Err(format_concise_helper_error(
+            "Diarization helper error",
+            &raw_err,
+            Some(work_dir),
+        ));
     }
 
     let helper_segs = parsed.segments.unwrap_or_default();
