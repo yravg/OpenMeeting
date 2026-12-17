@@ -1,0 +1,24 @@
+[package]
+name = "meetily-pro-rebuild"
+version = "1.11.2"
+edition = "2021"
+description = "MeetNote Pro — truthful, persistent desktop meeting workspace with Simple/Full modes"
+
+[dependencies]
+tao = "0.32"
+wry = "0.50"
+rfd = "0.15"
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSError", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSBitmapImageRep", "NSGraphics"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration"] }
+block2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

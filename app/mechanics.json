@@ -1,0 +1,236 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "vad sample rate",
+      "group": "audio",
+      "value": 16000,
+      "unit": "Hz",
+      "source": "function 0x100ac0180 (ContinuousVadProcessor::new_with_params)"
+    },
+    {
+      "name": "vad pre-roll duration",
+      "group": "audio",
+      "value": 300,
+      "unit": "ms",
+      "source": "function 0x100ac01ec (ContinuousVadProcessor::new_with_params)"
+    },
+    {
+      "name": "vad redemption duration",
+      "group": "audio",
+      "value": 400,
+      "unit": "ms",
+      "source": "function 0x100ac01fc (ContinuousVadProcessor::new_with_params)"
+    },
+    {
+      "name": "vad speech threshold",
+      "group": "audio",
+      "value": 0.5,
+      "unit": "probability",
+      "estimated": true
+    },
+    {
+      "name": "loudness normalizer target",
+      "group": "audio",
+      "value": -23.0,
+      "unit": "LUFS",
+      "source": "function 0x100a2a6a4 (LoudnessNormalizer::normalize_loudness)"
+    },
+    {
+      "name": "loudness normalizer frame batch",
+      "group": "audio",
+      "value": 512,
+      "unit": "samples",
+      "source": "function 0x100a2a71c (LoudnessNormalizer::normalize_loudness)"
+    },
+    {
+      "name": "live transcript flush interval",
+      "group": "audio",
+      "value": 2.5,
+      "unit": "s",
+      "estimated": true
+    },
+    {
+      "name": "default whisper model",
+      "group": "transcription",
+      "value": "ggml-small.bin",
+      "source": "function 0x100328e14 (audio::retranscription::get_or_init_whisper)"
+    },
+    {
+      "name": "whisper built-in model count",
+      "group": "transcription",
+      "value": 12,
+      "unit": "models",
+      "source": "function 0x100328e14 (whisper_engine model catalog)"
+    },
+    {
+      "name": "default parakeet model",
+      "group": "transcription",
+      "value": "parakeet-tdt-0.6b-v3-int8",
+      "source": "function 0x10032a370 (audio::retranscription::get_or_init_parakeet)"
+    },
+    {
+      "name": "custom words matching threshold",
+      "group": "transcription",
+      "value": 0.2,
+      "unit": "edit_distance_ratio",
+      "source": "function 0x100efba8c (WhisperEngine::load_custom_words_config)"
+    },
+    {
+      "name": "speaker identification default mode",
+      "group": "diarization",
+      "value": "channel",
+      "source": "function 0x100c57ac0 (SpeakerIdentificationConfig::default)"
+    },
+    {
+      "name": "speaker identification local label",
+      "group": "diarization",
+      "value": "Host",
+      "source": "function 0x100c57b1c (SpeakerIdentificationConfig::default)"
+    },
+    {
+      "name": "diarization model artifact count",
+      "group": "diarization",
+      "value": 6,
+      "unit": "files",
+      "source": "function 0x101112acc (audio::diarization::resources)"
+    },
+    {
+      "name": "built-in summary template count",
+      "group": "summary",
+      "value": 5,
+      "unit": "templates",
+      "source": "Contents/Resources/templates/*.json"
+    },
+    {
+      "name": "built-in local llm model count",
+      "group": "summary",
+      "value": 4,
+      "unit": "models",
+      "source": "function 0x1011bbae0 (summary::summary_engine::model_manager::list_models)"
+    },
+    {
+      "name": "summary cancel drain timeout",
+      "group": "summary",
+      "value": 35,
+      "unit": "s",
+      "source": "function 0x1011bb4ac (jobs::manager)"
+    },
+    {
+      "name": "ollama default port",
+      "group": "summary",
+      "value": 11434,
+      "unit": "port",
+      "source": "function 0x100325660 (api::api::api_save_model_config)"
+    },
+    {
+      "name": "gateway default port",
+      "group": "integrations",
+      "value": 9876,
+      "unit": "port",
+      "source": "function 0x100be6920 (gateway::admin)"
+    },
+    {
+      "name": "meeting detection poll interval",
+      "group": "detection",
+      "value": 5,
+      "unit": "s",
+      "source": "function 0x100c40848 (meeting_detection::parse_config_or_default, const 0x102f8aca0)"
+    },
+    {
+      "name": "auto record start delay default",
+      "group": "detection",
+      "value": 15,
+      "unit": "s",
+      "source": "function 0x100c40848 (meeting_detection::parse_config_or_default, const 0x102f8aca0)"
+    },
+    {
+      "name": "auto record start delay min",
+      "group": "detection",
+      "value": 3,
+      "unit": "s",
+      "source": "function 0x100c2d4b4 (MeetingDetectionConfig::clamp_auto_record_delays)"
+    },
+    {
+      "name": "auto record start delay max",
+      "group": "detection",
+      "value": 300,
+      "unit": "s",
+      "source": "function 0x100c2d4c0 (MeetingDetectionConfig::clamp_auto_record_delays)"
+    },
+    {
+      "name": "auto record end delay default",
+      "group": "detection",
+      "value": 60,
+      "unit": "s",
+      "source": "function 0x100c40854 (meeting_detection::parse_config_or_default)"
+    },
+    {
+      "name": "auto record end delay min",
+      "group": "detection",
+      "value": 10,
+      "unit": "s",
+      "source": "function 0x100c2d584 (MeetingDetectionConfig::clamp_auto_record_delays)"
+    },
+    {
+      "name": "auto record end delay max",
+      "group": "detection",
+      "value": 300,
+      "unit": "s",
+      "source": "function 0x100c2d590 (MeetingDetectionConfig::clamp_auto_record_delays)"
+    },
+    {
+      "name": "default ignored app count",
+      "group": "detection",
+      "value": 9,
+      "unit": "bundle_ids",
+      "source": "function 0x100c402b4 (meeting_detection::default_ignored_apps)"
+    },
+    {
+      "name": "floating pill default vertical position",
+      "group": "controls",
+      "value": "top",
+      "source": "function 0x100f30b2c (config::global_shortcut::default_floating_button_position)"
+    },
+    {
+      "name": "floating pill default horizontal position",
+      "group": "controls",
+      "value": "center",
+      "source": "function 0x100f30b78 (config::global_shortcut::default_floating_button_position)"
+    },
+    {
+      "name": "default global shortcut",
+      "group": "controls",
+      "value": "Cmd+Shift+R",
+      "estimated": true
+    },
+    {
+      "name": "meeting reminder primary lead time",
+      "group": "notifications",
+      "value": 15,
+      "unit": "min",
+      "source": "function 0x100afe5a0 (NotificationSettings::default, const 0x102f70650)"
+    },
+    {
+      "name": "meeting reminder secondary lead time",
+      "group": "notifications",
+      "value": 5,
+      "unit": "min",
+      "source": "function 0x100afe5a0 (NotificationSettings::default, const 0x102f70650)"
+    },
+    {
+      "name": "default window width",
+      "group": "ui",
+      "value": 1280,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "default window height",
+      "group": "ui",
+      "value": 820,
+      "unit": "px",
+      "estimated": true
+    }
+  ]
+}

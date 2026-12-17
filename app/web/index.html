@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Meetily Pro</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-subtle: #f9fafb;
+    --bg-muted: #f3f4f6;
+    --fg: #0a0a0a;
+    --fg-secondary: #374151;
+    --fg-muted: #6b7280;
+    --border: #e5e7eb;
+    --border-soft: #f3f4f6;
+    --primary: #171717;
+    --primary-fg: #fafafa;
+    --red: #ef4444;
+    --red-hover: #dc2626;
+    --blue-soft: #dbeafe;
+    --blue-soft-hover: #bfdbfe;
+    --blue-text: #1d4ed8;
+    --green-soft: #ecfdf5;
+    --green-text: #047857;
+    --amber-soft: #fffbeb;
+    --amber-text: #b45309;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.10);
+  }
+  .dark {
+    --bg: #0b0d12;
+    --bg-subtle: #11141c;
+    --bg-muted: #1b202c;
+    --fg: #f8fafc;
+    --fg-secondary: #cbd5e1;
+    --fg-muted: #94a3b8;
+    --border: #252b3b;
+    --border-soft: #1c2230;
+    --primary: #f8fafc;
+    --primary-fg: #0b0d12;
+    --blue-soft: #1e293b;
+    --blue-soft-hover: #334155;
+    --blue-text: #93c5fd;
+    --green-soft: #064e3b;
+    --green-text: #6ee7b7;
+    --amber-soft: #451a03;
+    --amber-text: #fcd34d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    font-size: 13.5px; line-height: 1.5; color: var(--fg); background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { display: flex; height: 100vh; width: 100vw; overflow: hidden; }
+
+  /* Sidebar */
+  .sidebar {
+    width: 256px; min-width: 256px; background: var(--bg);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; height: 100%;
+  }
+  .sidebar-header {
+    height: 52px; padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 7px; background: var(--primary);
+    display: flex; align-items: center; justify-content: center; gap: 2.5px; flex-shrink: 0;
+  }
+  .brand-mark span { width: 2.5px; border-radius: 2px; background: var(--primary-fg); display: block; }
+  .pro-badge {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    padding: 1px 6px; border-radius: 999px; background: var(--fg); color: var(--bg);
+  }
+  .icon-btn {
+    border: none; background: transparent; color: var(--fg-muted);
+    width: 28px; height: 28px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--bg-muted); color: var(--fg); }
+  .icon-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+  .sidebar-search { padding: 10px 12px 4px; }
+  .search-box {
+    display: flex; align-items: center; gap: 7px;
+    background: var(--bg-subtle); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px;
+  }
+  .search-box input {
+    border: none; outline: none; background: transparent;
+    color: var(--fg); font-size: 12.5px; width: 100%;
+  }
+  .search-box svg { width: 14px; height: 14px; color: var(--fg-muted); flex-shrink: 0; }
+
+  .nav-list { padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; border-radius: 8px; cursor: pointer;
+    color: var(--fg-secondary); font-weight: 500; font-size: 13px;
+  }
+  .nav-item:hover { background: var(--bg-muted); color: var(--fg); }
+  .nav-item.active { background: var(--bg-muted); color: var(--fg); font-weight: 600; }
+  .nav-item-left { display: flex; align-items: center; gap: 9px; }
+  .nav-item svg { width: 15px; height: 15px; flex-shrink: 0; }
+  .nav-pill {
+    font-size: 10px; font-weight: 600; color: var(--fg-muted);
+    background: var(--bg-subtle); border: 1px solid var(--border);
+    padding: 0 6px; border-radius: 999px;
+  }
+
+  .folder-hdr {
+    display: flex; align-items: center; gap: 7px;
+    padding: 10px 14px 4px; font-size: 11.5px; font-weight: 600;
+    color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .folder-hdr svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+  .meetings-scroll { flex: 1; overflow-y: auto; padding: 4px 10px 10px; }
+  .meeting-row {
+    padding: 8px 10px; border-radius: 8px; cursor: pointer;
+    margin-bottom: 3px; border: 1px solid transparent;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .meeting-row:hover { background: var(--bg-subtle); }
+  .meeting-row.active { background: var(--bg-muted); border-color: var(--border); }
+  .meeting-row-main { min-width: 0; flex: 1; }
+  .meeting-row-title {
+    font-size: 13px; font-weight: 500; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .meeting-row.active .meeting-row-title { font-weight: 600; }
+  .meeting-row-meta { font-size: 11px; color: var(--fg-muted); margin-top: 2px; display: flex; gap: 8px; }
+  .del-btn {
+    border: none; background: transparent; color: var(--fg-muted);
+    cursor: pointer; font-size: 12px; padding: 2px 5px; border-radius: 5px; opacity: 0.65;
+  }
+  .del-btn:hover { background: #fee2e2; color: #dc2626; opacity: 1; }
+
+  .sidebar-footer {
+    padding: 10px 10px 8px; border-top: 1px solid var(--border-soft);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    font-size: 13px; font-weight: 500; border-radius: 8px;
+    padding: 7px 12px; border: 1px solid transparent; cursor: pointer; font-family: inherit;
+  }
+  .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+  .btn-record { background: var(--red); color: #fff; box-shadow: var(--shadow-sm); }
+  .btn-record:hover { background: var(--red-hover); }
+  .btn-import { background: var(--blue-soft); color: var(--fg-secondary); }
+  .btn-import:hover { background: var(--blue-soft-hover); }
+  .btn-settings { background: var(--bg-muted); color: var(--fg-secondary); }
+  .btn-settings:hover { filter: brightness(0.95); }
+  .btn-primary { background: var(--primary); color: var(--primary-fg); }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-outline { background: var(--bg); color: var(--fg); border-color: var(--border); }
+  .btn-outline:hover { background: var(--bg-subtle); }
+  .btn-danger { background: #fee2e2; color: #b91c1c; border-color: #fecaca; }
+  .btn-sm { padding: 5px 10px; font-size: 12px; }
+  .footer-about {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--fg-muted); padding: 2px 4px 0;
+  }
+  .footer-about button {
+    border: none; background: transparent; color: var(--fg-muted);
+    font-size: 11px; cursor: pointer; text-decoration: underline;
+  }
+
+  /* Main */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; background: var(--bg); position: relative; }
+
+  .notice-banner {
+    padding: 8px 16px; background: var(--amber-soft); color: var(--amber-text);
+    border-bottom: 1px solid var(--border); font-size: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .job-banner {
+    margin: 10px 18px 0; padding: 10px 14px;
+    background: var(--bg-subtle); border: 1px solid var(--border);
+    border-radius: 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .job-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; gap: 10px; }
+  .progress-track { height: 6px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--primary); }
+
+  /* Simple Meeting View (AI Summary | Transcript top tabs) */
+  .meeting-header {
+    padding: 14px 20px 10px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .meeting-header-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .doc-title-input {
+    border: none; outline: none; background: transparent;
+    font-size: 19px; font-weight: 700; letter-spacing: -0.02em;
+    color: var(--fg); flex: 1; min-width: 180px;
+  }
+  .segmented {
+    display: inline-flex; background: var(--bg-muted); padding: 3px;
+    border-radius: 8px; gap: 2px;
+  }
+  .seg-btn {
+    border: none; background: transparent; color: var(--fg-muted);
+    padding: 5px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; font-family: inherit;
+  }
+  .seg-btn.active { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: var(--shadow-sm); }
+
+  .meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .meta-pill {
+    font-size: 11px; padding: 2px 8px; border-radius: 6px;
+    background: var(--bg-muted); color: var(--fg-muted); font-weight: 500;
+  }
+  .meta-pill.green { background: var(--green-soft); color: var(--green-text); }
+  .meta-pill.blue { background: var(--blue-soft); color: var(--blue-text); }
+  .meta-pill.amber { background: var(--amber-soft); color: var(--amber-text); }
+
+  .toolbar {
+    padding: 10px 20px; border-bottom: 1px solid var(--border-soft);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--bg-subtle);
+  }
+  .toolbar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  /* Full Mode Split View */
+  .split-view { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  .pane-left {
+    width: 45%; min-width: 320px; border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .pane-right { flex: 1; min-width: 360px; display: flex; flex-direction: column; min-height: 0; }
+
+  .scroll-body { flex: 1; overflow-y: auto; padding: 16px 22px 36px; }
+
+  /* Transcript turns */
+  .turn {
+    padding: 10px 12px; border-radius: 9px;
+    border: 1px solid var(--border-soft); background: var(--bg-subtle); margin-bottom: 8px;
+  }
+  .turn-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; gap: 8px; }
+  .turn-left { display: flex; align-items: center; gap: 8px; }
+  .speaker-tag {
+    display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 600; color: #fff; cursor: pointer; border: none;
+  }
+  .verified-tag {
+    font-size: 10.5px; font-weight: 600; color: var(--green-text);
+    background: var(--green-soft); padding: 1px 6px; border-radius: 5px;
+  }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--fg-muted); }
+
+  /* Markdown document */
+  .doc-content { max-width: 760px; }
+  .doc-content blockquote {
+    padding: 9px 12px; border-left: 3px solid var(--fg-muted);
+    background: var(--bg-subtle); border-radius: 0 7px 7px 0;
+    font-size: 12.5px; color: var(--fg-secondary); margin-bottom: 14px;
+  }
+  .doc-content h2 {
+    font-size: 15px; font-weight: 650; color: var(--fg);
+    margin: 16px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border-soft);
+  }
+  .doc-content p { font-size: 13.5px; color: var(--fg-secondary); margin-bottom: 10px; line-height: 1.6; }
+  .doc-content ul { margin: 0 0 12px 18px; color: var(--fg-secondary); }
+  .doc-content li { margin-bottom: 5px; font-size: 13px; }
+  .doc-table-wrap { width: 100%; overflow-x: auto; margin: 8px 0 14px; border: 1px solid var(--border); border-radius: 8px; }
+  .doc-content table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .doc-content th {
+    text-align: left; padding: 7px 10px; background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border); font-weight: 600; white-space: nowrap;
+  }
+  .doc-content td { padding: 7px 10px; border-bottom: 1px solid var(--border-soft); color: var(--fg-secondary); }
+
+  /* Settings & Full pages */
+  .page-wrap { flex: 1; overflow-y: auto; padding: 22px 28px 48px; }
+  .page-inner { max-width: 900px; margin: 0 auto; }
+  .page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 4px; }
+  .page-desc { font-size: 13px; color: var(--fg-muted); margin-bottom: 16px; }
+  .card {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; box-shadow: var(--shadow-sm);
+  }
+  .card-title { font-size: 14.5px; font-weight: 600; margin-bottom: 10px; }
+  .tabs-bar {
+    display: flex; gap: 4px; background: var(--bg-muted); padding: 4px;
+    border-radius: 9px; margin-bottom: 16px; flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: none; background: transparent; color: var(--fg-muted);
+    padding: 6px 13px; border-radius: 6px; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; font-family: inherit;
+  }
+  .tab-btn.active { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: var(--shadow-sm); }
+
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .tier-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .tier-card {
+    border: 1px solid var(--border); border-radius: 9px; padding: 12px;
+    background: var(--bg-subtle); display: flex; flex-direction: column; gap: 6px;
+  }
+  .tier-card.selected { border-color: var(--fg); background: var(--bg); }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; font-weight: 500; color: var(--fg-secondary); }
+  .input, select, textarea {
+    border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px;
+    background: var(--bg); color: var(--fg); font-family: inherit; font-size: 13px; outline: none;
+  }
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 0; border-bottom: 1px solid var(--border-soft); gap: 12px;
+  }
+  .toggle-row:last-child { border-bottom: none; }
+  .stat-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .stat-card { background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 9px; padding: 12px; }
+  .stat-val { font-size: 19px; font-weight: 700; }
+  .stat-lbl { font-size: 11px; color: var(--fg-muted); }
+
+  .chip-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg-secondary); cursor: pointer;
+  }
+  .chip.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+
+  .floating-pill {
+    position: absolute; bottom: 16px; right: 20px; z-index: 30;
+    display: flex; align-items: center; gap: 10px;
+    background: #111827; color: #f9fafb; padding: 6px 13px; border-radius: 999px;
+    box-shadow: var(--shadow-md); font-size: 12px; font-weight: 500;
+  }
+  .floating-pill .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; }
+  .floating-pill.recording .pill-dot { background: #ef4444; }
+  .floating-pill button {
+    border: none; background: rgba(255,255,255,0.16); color: #fff;
+    padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+  }
+  .floating-pill.recording button { background: #dc2626; }
+
+  /* True CSS Toggle Switch */
+  .switch {
+    position: relative; display: inline-block; width: 38px; height: 22px; flex-shrink: 0; cursor: pointer;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .switch .slider {
+    position: absolute; inset: 0; background: #d1d5db; border-radius: 999px;
+    transition: background 0.16s ease;
+  }
+  .dark .switch .slider { background: #334155; }
+  .switch .slider::before {
+    content: ""; position: absolute; height: 16px; width: 16px; left: 3px; top: 3px;
+    background: #ffffff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,0.22);
+    transition: transform 0.16s ease;
+  }
+  .switch input:checked + .slider { background: var(--primary); }
+  .switch input:checked + .slider::before { transform: translateX(16px); }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 50;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal {
+    width: 480px; max-width: 92vw; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 12px; padding: 20px; box-shadow: var(--shadow-md);
+  }
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 60;
+    background: var(--primary); color: var(--primary-fg);
+    padding: 8px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 500; box-shadow: var(--shadow-md);
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Stable Sidebar Shell (search input is NEVER replaced by innerHTML) -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="brand" id="app-brand-title">
+        <div class="brand-mark"><span style="height:8px"></span><span style="height:14px"></span><span style="height:10px"></span></div>
+        <span>Meetily</span>
+        <span class="pro-badge">PRO</span>
+      </div>
+      <button class="icon-btn" id="theme-toggle-btn" title="Toggle theme"></button>
+    </div>
+
+    <div class="sidebar-search">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="global-search-input" type="text" placeholder="Search meeting content..." />
+      </div>
+    </div>
+
+    <div class="nav-list" id="sidebar-nav"></div>
+
+    <div class="folder-hdr">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/></svg>
+      <span>Meeting Notes</span>
+    </div>
+
+    <div class="meetings-scroll" id="sidebar-meetings"></div>
+
+    <div class="sidebar-footer">
+      <button class="btn btn-record" id="btn-start-recording">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+        <span>Start Recording</span>
+      </button>
+      <button class="btn btn-import" id="btn-import-audio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+        <span>Import Audio</span>
+      </button>
+      <button class="btn btn-settings" id="btn-open-settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+      <div class="footer-about">
+        <button id="btn-open-about">About</button>
+        <span id="version-label">v1.11.2</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <main class="main">
+    <div id="capture-banner" class="notice-banner hidden"></div>
+    <div id="job-banner-slot"></div>
+    <div id="main-content" style="flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden;"></div>
+    <div id="floating-pill-slot"></div>
+  </main>
+</div>
+
+<div id="modal-slot"></div>
+<div id="toast-slot"></div>
+
+<script>
+const SPEAKER_COLORS = ['#171717', '#2563eb', '#059669', '#d97706', '#db2777', '#7c3aed'];
+const SUMMARY_LANGUAGES = ['Auto', 'English', 'Indonesian', 'Mandarin', 'Japanese', 'Spanish', 'French', 'German'];
+const SUMMARY_PROVIDERS = {
+  'Built-in AI': ['Qwen3.5-4B-Q4_K_M.gguf', 'Qwen3.5-2B-Q4_K_M.gguf', 'gemma-3-4b-it-Q4_K_M.gguf', 'gemma-3-1b-it-Q8_0.gguf'],
+  'Hosted AI': ['meetnote-hosted-standard'],
+  'Custom': ['custom-model'],
+  'Ollama': ['qwen2.5:7b', 'llama3.2:latest', 'gemma3:4b', 'phi4:latest'],
+  'Claude': ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
+  'OpenAI': ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
+  'Groq': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  'OpenRouter': ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini'],
+};
+const ASR_PROVIDERS = {
+  'Parakeet ONNX (Local Pro)': ['parakeet-tdt-0.6b-v3-int8', 'parakeet-tdt-0.6b-v3-fp32', 'parakeet-tdt-0.6b-v2-int8'],
+  'Whisper (Local)': ['ggml-small.bin', 'ggml-small-q5_1.bin', 'ggml-tiny.bin', 'ggml-base.bin', 'ggml-medium.bin', 'ggml-large-v3.bin', 'ggml-large-v3-turbo.bin'],
+  'Groq Cloud': ['whisper-large-v3-turbo', 'whisper-large-v3'],
+  'OpenAI Whisper API': ['whisper-1', 'gpt-4o-transcribe'],
+  'Together AI': ['whisper-large-v3'],
+  'Fireworks AI': ['whisper-v3'],
+  'Deepgram Realtime': ['nova-3', 'nova-2'],
+  'AssemblyAI Realtime': ['universal'],
+  'OpenAI-Compatible': ['whisper-1'],
+};
+
+const ui = {
+  nav: (window.__MEETNOTE_CLI && window.__MEETNOTE_CLI.nav) || 'meetings',
+  settingsTab: (window.__MEETNOTE_CLI && window.__MEETNOTE_CLI.tab) || 'general',
+  meetingTab: 'summary', // Simple mode top tabs: 'summary' | 'transcript'
+  globalSearch: '',
+  meetingSearch: '',
+  speakerFilter: null,
+  editSummaryRaw: false,
+  editingSegId: null,
+  showAbout: false,
+  showIntegrationsModal: false,
+  viewingTemplateId: null,
+  revealLicense: false,
+  showCaptureNotice: false,
+  notesSessionActive: false,
+  snapshot: null,
+  toast: null,
+};
+
+function renderSwitch(id, checked, onchangeJs, ariaLabel) {
+  return `<label class="switch" aria-label="${esc(ariaLabel)}">
+    <input type="checkbox" role="switch" aria-checked="${checked ? 'true' : 'false'}" ${id ? `id="${esc(id)}"` : ''} ${checked ? 'checked' : ''} onchange="${onchangeJs}" />
+    <span class="slider"></span>
+  </label>`;
+}
+
+let nextIpcId = 1;
+const pendingIpc = new Map();
+
+function callIpc(cmd, payload = {}) {
+  return new Promise((resolve, reject) => {
+    const id = nextIpcId++;
+    pendingIpc.set(id, { resolve, reject });
+    const msg = JSON.stringify({ id, cmd, payload });
+    if (window.ipc && typeof window.ipc.postMessage === 'function') {
+      window.ipc.postMessage(msg);
+    } else if (window.__meetnoteTestTransport) {
+      window.__meetnoteTestTransport(msg);
+    } else {
+      pendingIpc.delete(id);
+      reject(new Error('IPC bridge unavailable'));
+    }
+  });
+}
+
+window.__meetnoteReceive = function(resp) {
+  if (resp && resp.snapshot) {
+    ui.snapshot = resp.snapshot;
+    document.body.classList.toggle('dark', !!ui.snapshot.data.dark_mode);
+  }
+  if (resp && resp.message) showToast(resp.message);
+  if (resp && resp.error) showToast('Error: ' + resp.error);
+  const entry = pendingIpc.get(resp.id);
+  if (entry) {
+    pendingIpc.delete(resp.id);
+    entry.resolve(resp);
+  }
+  renderAll();
+};
+
+function showToast(msg) {
+  ui.toast = msg;
+  renderToast();
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { ui.toast = null; renderToast(); }, 3500);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function fmtDur(sec) {
+  if (sec === null || sec === undefined) return 'No audio';
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function fmtBytes(bytes) {
+  if (bytes === null || bytes === undefined) return 'Unknown';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function speakerColor(name) {
+  const profiles = ui.snapshot?.data?.speaker_profiles || [];
+  const p = profiles.find(x => x.display_name === name);
+  return SPEAKER_COLORS[(p ? p.color_idx : 0) % SPEAKER_COLORS.length];
+}
+
+function currentMeeting() {
+  const list = ui.snapshot?.data?.meetings || [];
+  const sel = ui.snapshot?.data?.selected_meeting_id;
+  return list.find(m => m.id === sel) || list[0] || null;
+}
+
+function renderMarkdown(md) {
+  const lines = String(md || '').split('\n');
+  let html = '';
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) { i++; continue; }
+    if (line.startsWith('> ')) {
+      html += `<blockquote>${esc(line.slice(2).replace(/\*\*/g, ''))}</blockquote>`;
+      i++;
+    } else if (line.startsWith('## ')) {
+      html += `<h2>${esc(line.slice(3))}</h2>`;
+      i++;
+    } else if (line.startsWith('- ')) {
+      html += '<ul>';
+      while (i < lines.length && lines[i].trim().startsWith('- ')) {
+        html += `<li>${esc(lines[i].trim().slice(2))}</li>`;
+        i++;
+      }
+      html += '</ul>';
+    } else if (line.startsWith('|')) {
+      const rows = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        const r = lines[i].trim();
+        if (!r.includes('---')) {
+          rows.push(r.replace(/^\||\|$/g, '').split('|').map(c => c.trim().replace(/\*\*/g, '')));
+        }
+        i++;
+      }
+      if (rows.length) {
+        html += '<div class="doc-table-wrap"><table><thead><tr>' +
+          rows[0].map(c => `<th>${esc(c)}</th>`).join('') +
+          '</tr></thead><tbody>' +
+          rows.slice(1).map(r => '<tr>' + r.map(c => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') +
+          '</tbody></table></div>';
+      }
+    } else {
+      html += `<p>${esc(line.replace(/\*\*/g, ''))}</p>`;
+      i++;
+    }
+  }
+  return html;
+}
+
+function renderSidebarNav() {
+  if (!ui.snapshot) return;
+  const data = ui.snapshot.data;
+  const isFull = data.ui_mode === 'full';
+  const nav = document.getElementById('sidebar-nav');
+  let html = `
+    <div class="nav-item ${ui.nav === 'meetings' ? 'active' : ''}" data-nav="meetings" onclick="setNav('meetings')">
+      <div class="nav-item-left">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <span>Home</span>
+      </div>
+      <span class="nav-pill">${data.meetings.length}</span>
+    </div>`;
+  if (isFull) {
+    html += `
+    <div class="nav-item ${ui.nav === 'speakers' ? 'active' : ''}" data-nav="speakers" onclick="setNav('speakers')">
+      <div class="nav-item-left">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+        <span>Speaker Profiles</span>
+      </div>
+      <span class="nav-pill">PRO</span>
+    </div>
+    <div class="nav-item ${ui.nav === 'templates' ? 'active' : ''}" data-nav="templates" onclick="setNav('templates')">
+      <div class="nav-item-left">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+        <span>Templates</span>
+      </div>
+      <span class="nav-pill">${data.templates.length}</span>
+    </div>
+    <div class="nav-item ${ui.nav === 'integrations' ? 'active' : ''}" data-nav="integrations" onclick="setNav('integrations')">
+      <div class="nav-item-left">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+        <span>Integrations & API</span>
+      </div>
+      <span class="nav-pill">PRO</span>
+    </div>`;
+  }
+  nav.innerHTML = html;
+
+  const themeBtn = document.getElementById('theme-toggle-btn');
+  themeBtn.innerHTML = data.dark_mode
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+}
+
+function renderSidebarMeetings() {
+  if (!ui.snapshot) return;
+  const data = ui.snapshot.data;
+  const q = ui.globalSearch.trim().toLowerCase();
+  const list = data.meetings.filter(m =>
+    !q ||
+    m.title.toLowerCase().includes(q) ||
+    m.segments.some(s => s.text.toLowerCase().includes(q) || s.speaker_name.toLowerCase().includes(q))
+  );
+  const el = document.getElementById('sidebar-meetings');
+  if (!list.length) {
+    el.innerHTML = '<div style="padding:12px 10px;font-size:12px;color:var(--fg-muted);">No matching meetings.</div>';
+    return;
+  }
+  el.innerHTML = list.map(m => `
+    <div class="meeting-row ${ui.nav === 'meetings' && data.selected_meeting_id === m.id ? 'active' : ''}" data-meeting-id="${esc(m.id)}">
+      <div class="meeting-row-main" onclick="selectMeeting('${esc(m.id)}')">
+        <div class="meeting-row-title">${esc(m.title)}</div>
+        <div class="meeting-row-meta">
+          <span>${esc(m.created_at)}</span>
+          <span>${fmtDur(m.duration_seconds)}</span>
+        </div>
+      </div>
+      <button class="del-btn" title="Delete meeting" onclick="event.stopPropagation();callIpc('delete_meeting',{id:'${esc(m.id)}'})">×</button>
+    </div>
+  `).join('');
+}
+
+function renderTranscriptList(m) {
+  const q = ui.meetingSearch.trim().toLowerCase();
+  const segs = m.segments.filter(s =>
+    (!ui.speakerFilter || s.speaker_name === ui.speakerFilter) &&
+    (!q || s.text.toLowerCase().includes(q) || s.speaker_name.toLowerCase().includes(q))
+  );
+  if (!segs.length) {
+    return `<div style="padding:20px 12px;color:var(--fg-muted);font-size:12.5px;">
+      ${m.audio_path
+        ? `Imported file <strong>${esc(m.audio_path)}</strong> (${fmtBytes(m.audio_size_bytes)}). Local ASR weights are not installed in this build—add transcript notes below or configure a transcription provider.`
+        : 'No transcript segments yet. Add a note below.'}
+    </div>`;
+  }
+  return segs.map(seg => `
+    <div class="turn" data-seg-id="${seg.id}">
+      <div class="turn-hdr">
+        <div class="turn-left">
+          <button class="speaker-tag" style="background:${speakerColor(seg.speaker_name)}" title="Click to reassign speaker" onclick="callIpc('assign_segment_speaker',{meeting_id:'${esc(m.id)}',segment_id:${seg.id}})">${esc(seg.speaker_name)}</button>
+          <span class="mono">${esc(seg.timestamp)}</span>
+          ${seg.hand_edited_speaker ? '<span class="verified-tag">Verified</span>' : ''}
+        </div>
+        <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="toggleEditSeg(${seg.id})">${ui.editingSegId === seg.id ? 'Done' : 'Edit'}</button>
+      </div>
+      ${ui.editingSegId === seg.id
+        ? `<textarea style="width:100%;" rows="2" onchange="callIpc('update_transcript_segment',{meeting_id:'${esc(m.id)}',segment_id:${seg.id},text:this.value})">${esc(seg.text)}</textarea>`
+        : `<div style="font-size:13px;color:var(--fg);">${esc(seg.text)}</div>`}
+    </div>
+  `).join('');
+}
+
+function renderSummaryBody(m, data) {
+  if (!m.summary) {
+    return `<div style="padding:40px 16px;text-align:center;color:var(--fg-muted);">
+      <div style="font-size:15px;font-weight:600;color:var(--fg);margin-bottom:6px;">No summary generated yet</div>
+      <div style="font-size:12.5px;margin-bottom:14px;">Choose a template and click Re-generate Summary to build notes from this meeting's transcript.</div>
+      <button class="btn btn-primary btn-sm" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}'})">Generate Summary</button>
+    </div>`;
+  }
+  if (ui.editSummaryRaw) {
+    return `<textarea style="width:100%;min-height:380px;font-family:ui-monospace,monospace;font-size:12.5px;" onchange="callIpc('update_summary_markdown',{meeting_id:'${esc(m.id)}',markdown:this.value})">${esc(m.summary.markdown)}</textarea>`;
+  }
+  return `<div class="doc-content">${renderMarkdown(m.summary.markdown)}</div>`;
+}
+
+function renderMeetingWorkspace() {
+  const data = ui.snapshot.data;
+  const m = currentMeeting();
+  if (!m) {
+    return `<div class="page-wrap"><div class="page-inner"><div class="card">
+      <div class="card-title">No meetings yet</div>
+      <p style="color:var(--fg-muted);margin-bottom:12px;">Create a meeting note or import an audio file to get started.</p>
+      <button class="btn btn-primary btn-sm" onclick="callIpc('create_meeting',{})">New Meeting Note</button>
+    </div></div></div>`;
+  }
+
+  const isSimple = data.ui_mode === 'simple';
+  const speakers = [...new Set(m.segments.map(s => s.speaker_name))];
+
+  const summaryToolbar = `
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <button class="btn btn-outline btn-sm" onclick="copySummary()">Copy Summary</button>
+        <button class="btn btn-outline btn-sm" onclick="openSettingsTab('summary')">Model Settings</button>
+        <select id="meeting-template-select" style="max-width:185px;padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',template_id:this.value})">
+          ${data.templates.map(t => `<option value="${esc(t.id)}" ${t.id === data.selected_template_id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+        </select>
+        <button class="btn btn-primary btn-sm" id="btn-regenerate-summary" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}'})">Re-generate Summary</button>
+        <select style="padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',language:this.value})">
+          ${SUMMARY_LANGUAGES.map(l => `<option value="${l}" ${l === data.summary.summary_language ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </div>
+      <div class="toolbar-group">
+        <button class="btn btn-outline btn-sm" onclick="ui.editSummaryRaw=!ui.editSummaryRaw;renderMain()">${ui.editSummaryRaw ? 'Preview' : 'Edit MD'}</button>
+        <button class="btn btn-outline btn-sm" id="btn-export-md" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'md'})">Export MD</button>
+        <button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'json'})">JSON</button>
+        <button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'txt'})">TXT</button>
+      </div>
+    </div>`;
+
+  const transcriptToolbar = `
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <input id="meeting-search-input" class="input" style="padding:4px 8px;font-size:12px;width:170px;" placeholder="Filter transcript..." value="${esc(ui.meetingSearch)}" oninput="onMeetingSearchInput(this.value)" />
+        <button class="chip ${!ui.speakerFilter ? 'active' : ''}" onclick="ui.speakerFilter=null;renderTranscriptSlot()">All</button>
+        ${speakers.map(sp => `<button class="chip ${ui.speakerFilter === sp ? 'active' : ''}" onclick="ui.speakerFilter=${ui.speakerFilter === sp ? 'null' : `'${esc(sp)}'`};renderTranscriptSlot()">${esc(sp)}</button>`).join('')}
+      </div>
+      <div class="toolbar-group">
+        <button class="btn btn-outline btn-sm" onclick="callIpc('retranscribe_meeting',{meeting_id:'${esc(m.id)}'})">Re-transcribe</button>
+        <button class="btn btn-outline btn-sm" onclick="copyTranscript()">Copy Transcript</button>
+      </div>
+    </div>`;
+
+  const addNoteBar = `
+    <div style="padding:10px 20px;border-top:1px solid var(--border-soft);display:flex;gap:8px;background:var(--bg-subtle);">
+      <input id="new-seg-input" class="input" style="flex:1;" placeholder="Add a real transcript note or line (custom words applied automatically)..." />
+      <button class="btn btn-primary btn-sm" onclick="submitNewSegment('${esc(m.id)}')">Add Line</button>
+    </div>`;
+
+  const headerHtml = `
+    <div class="meeting-header">
+      <div class="meeting-header-top">
+        <input class="doc-title-input" id="meeting-title-input" value="${esc(m.title)}" onchange="callIpc('rename_meeting',{id:'${esc(m.id)}',title:this.value})" />
+        ${isSimple ? `
+          <div class="segmented" role="tablist">
+            <button class="seg-btn ${ui.meetingTab === 'summary' ? 'active' : ''}" data-meeting-tab="summary" onclick="ui.meetingTab='summary';renderMain()">AI Summary</button>
+            <button class="seg-btn ${ui.meetingTab === 'transcript' ? 'active' : ''}" data-meeting-tab="transcript" onclick="ui.meetingTab='transcript';renderMain()">Transcript (${m.segments.length})</button>
+          </div>` : ''}
+      </div>
+      <div class="meta-row">
+        <span class="meta-pill">${esc(m.created_at)}</span>
+        <span class="meta-pill">${fmtDur(m.duration_seconds)}</span>
+        <span class="meta-pill blue">${esc(m.engine_used)} • ${esc(m.model_used)}</span>
+        ${m.audio_size_bytes ? `<span class="meta-pill">${fmtBytes(m.audio_size_bytes)}</span>` : ''}
+        ${m.diarized ? '<span class="meta-pill green">Speaker Diarization On</span>' : ''}
+        ${m.summary?.is_deterministic_local ? '<span class="meta-pill amber">Deterministic Local Summary</span>' : ''}
+      </div>
+    </div>`;
+
+  if (isSimple) {
+    if (ui.meetingTab === 'summary') {
+      return `${headerHtml}${summaryToolbar}<div class="scroll-body">${renderSummaryBody(m, data)}</div>`;
+    }
+    return `${headerHtml}${transcriptToolbar}<div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>${addNoteBar}`;
+  }
+
+  // Full mode: rich side-by-side split view
+  return `${headerHtml}
+    <div class="split-view">
+      <section class="pane-left">
+        ${transcriptToolbar}
+        <div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>
+        ${addNoteBar}
+      </section>
+      <section class="pane-right">
+        ${summaryToolbar}
+        <div class="scroll-body">${renderSummaryBody(m, data)}</div>
+      </section>
+    </div>`;
+}
+
+function renderSettingsView() {
+  const { data, storage, usage, models, capture } = ui.snapshot;
+  const isFull = data.ui_mode === 'full';
+  const tabs = [
+    ['general', 'General'],
+    ['recordings', 'Recordings'],
+    ['transcription', 'Transcription'],
+    ['summary', 'Summary'],
+    ['pro', 'PRO'],
+  ];
+  if (isFull) tabs.push(['advanced', 'Advanced']);
+  if (!tabs.some(([id]) => id === ui.settingsTab)) ui.settingsTab = 'general';
+
+  let body = '';
+  if (ui.settingsTab === 'general') {
+    body = `
+      <div class="card">
+        <div class="card-title">Interface Mode</div>
+        <div class="toggle-row">
+          <div>
+            <strong>Workspace Mode</strong>
+            <div style="font-size:12px;color:var(--fg-muted);">Simple matches Meetily Pro v1.11.2. Full exposes Speaker Profiles, Templates, Integrations & API, and Advanced controls.</div>
+          </div>
+          <div class="segmented" id="ui-mode-segmented">
+            <button class="seg-btn ${data.ui_mode === 'simple' ? 'active' : ''}" data-mode="simple" onclick="callIpc('set_ui_mode',{mode:'simple'})">Simple</button>
+            <button class="seg-btn ${data.ui_mode === 'full' ? 'active' : ''}" data-mode="full" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <div><strong>Notifications</strong><div style="font-size:12px;color:var(--fg-muted);">Show desktop notifications for recordings and summaries.</div></div>
+          ${renderSwitch('chk-general-notifications', data.general.notifications_enabled, "callIpc('update_general',{notifications_enabled:this.checked})", 'Notifications')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Recordings Location & Data Management</div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>Storage Path</label>
+          <input class="input mono" value="${esc(storage.recordings_path)}" readonly />
+        </div>
+        <div class="meta-row" style="margin-bottom:12px;">
+          <span class="meta-pill">Used: ${fmtBytes(storage.used_bytes)} (${storage.recording_file_count} files)</span>
+          <span class="meta-pill green">Free Space: ${fmtBytes(storage.free_bytes)}</span>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn btn-outline btn-sm" onclick="callIpc('open_recordings_folder',{})">Open Folder</button>
+          <button class="btn btn-outline btn-sm" onclick="callIpc('change_recordings_location',{})">Change Location</button>
+          <button class="btn btn-outline btn-sm" onclick="callIpc('copy_recordings_to',{})">Copy to</button>
+          <button class="btn btn-danger btn-sm" onclick="callIpc('delete_all_recordings',{})">Delete All Recordings</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Data Retention</div>
+        <div class="toggle-row">
+          <div><strong>Automatically delete after</strong><div style="font-size:12px;color:var(--fg-muted);">Automatically prune old audio recordings after the chosen period.</div></div>
+          <select id="sel-auto-delete" onchange="callIpc('update_general',{auto_delete_days:this.value ? Number(this.value) : null})">
+            <option value="" ${data.general.auto_delete_days === null ? 'selected' : ''}>Never</option>
+            <option value="7" ${data.general.auto_delete_days === 7 ? 'selected' : ''}>7 days</option>
+            <option value="30" ${data.general.auto_delete_days === 30 ? 'selected' : ''}>30 days</option>
+            <option value="90" ${data.general.auto_delete_days === 90 ? 'selected' : ''}>90 days</option>
+          </select>
+        </div>
+      </div>`;
+  } else if (ui.settingsTab === 'recordings') {
+    const r = data.recordings;
+    body = `
+      <div class="card">
+        <div class="card-title">Recording Automation & Floating Pill</div>
+        <div class="toggle-row">
+          <div><strong>Floating Recording Pill</strong><div style="font-size:12px;color:var(--fg-muted);">Default anchor: ${esc(r.floating_vertical)} / ${esc(r.floating_horizontal)} • Shortcut: ${esc(r.custom_shortcut)}</div></div>
+          ${renderSwitch('sw-floating-pill', r.floating_pill_enabled, "callIpc('update_recordings',{floating_pill_enabled:this.checked})", 'Floating Recording Pill')}
+        </div>
+        <div class="toggle-row">
+          <div><strong>Start Recording Automatically</strong><div style="font-size:12px;color:var(--fg-muted);">Delay range: 3–300 seconds (default 15 s)</div></div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${renderSwitch('sw-auto-start', r.auto_record_start_enabled, "callIpc('update_recordings',{auto_record_start_enabled:this.checked})", 'Start Recording Automatically')}
+            <input id="inp-start-delay" class="input" type="number" min="3" max="300" style="width:76px;" value="${r.auto_record_start_delay_seconds}" onchange="callIpc('update_recordings',{auto_record_start_delay_seconds:Number(this.value)})" />
+            <span style="font-size:12px;color:var(--fg-muted);">sec</span>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <div><strong>Stop Recording Automatically</strong><div style="font-size:12px;color:var(--fg-muted);">Delay range: 10–300 seconds (default 60 s)</div></div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${renderSwitch('sw-auto-stop', r.auto_record_end_enabled, "callIpc('update_recordings',{auto_record_end_enabled:this.checked})", 'Stop Recording Automatically')}
+            <input id="inp-end-delay" class="input" type="number" min="10" max="300" style="width:76px;" value="${r.auto_record_end_delay_seconds}" onchange="callIpc('update_recordings',{auto_record_end_delay_seconds:Number(this.value)})" />
+            <span style="font-size:12px;color:var(--fg-muted);">sec</span>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <div><strong>Save Audio Recordings</strong><div style="font-size:12px;color:var(--fg-muted);">Keep local audio files when capture backend is active.</div></div>
+          ${renderSwitch('sw-save-audio', r.save_audio_recordings, "callIpc('update_recordings',{save_audio_recordings:this.checked})", 'Save Audio Recordings')}
+        </div>
+        <div class="toggle-row">
+          <div><strong>Recording Start Notification</strong></div>
+          ${renderSwitch('sw-rec-start-notif', r.recording_start_notification, "callIpc('update_recordings',{recording_start_notification:this.checked})", 'Recording Start Notification')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Default Audio Devices</div>
+        <div style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:10px;">${esc(capture.status_message)}</div>
+        <div class="form-grid">
+          <div class="field"><label>Microphone</label>
+            <select onchange="callIpc('update_recordings',{default_mic_device:this.value})">
+              ${capture.mic_devices.map(d => `<option ${d === r.default_mic_device ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>System Audio</label>
+            <select onchange="callIpc('update_recordings',{default_system_device:this.value})">
+              ${capture.system_devices.map(d => `<option ${d === r.default_system_device ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      </div>`;
+  } else if (ui.settingsTab === 'transcription') {
+    const t = data.transcription;
+    body = `
+      <div class="card">
+        <div class="card-title">Transcription Provider & Model</div>
+        <div class="form-grid">
+          <div class="field"><label>Provider</label>
+            <select onchange="callIpc('update_transcription',{provider:this.value,model:(ASR_PROVIDERS[this.value]||[''])[0]})">
+              ${Object.keys(ASR_PROVIDERS).map(k => `<option ${k === t.provider ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Current Model</label>
+            <select onchange="callIpc('update_transcription',{model:this.value})">
+              ${(ASR_PROVIDERS[t.provider] || [t.model]).map(m => `<option ${m === t.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Language</label>
+            <input class="input" value="${esc(t.language)}" onchange="callIpc('update_transcription',{language:this.value})" />
+          </div>
+          <div class="field"><label>API Key ${t.has_api_key ? `(${esc(t.api_key_masked)})` : '(Stored safely in secrets.json)'}</label>
+            <input class="input" type="password" placeholder="${t.has_api_key ? 'Enter new key to replace...' : 'Paste provider API key...'}" onchange="callIpc('update_transcription',{api_key:this.value});this.value=''" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Local Model Presets</div>
+        <div class="tier-grid">
+          ${models.map(m => `
+            <div class="tier-card ${t.model_tier === m.tier ? 'selected' : ''}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>${esc(m.tier)}</strong>
+                <span class="meta-pill ${m.ready_locally ? 'green' : 'amber'}">${m.ready_locally ? 'Ready' : 'Not Downloaded'}</span>
+              </div>
+              <div class="mono">${esc(m.model_id)}</div>
+              <div style="font-size:11.5px;color:var(--fg-muted);">${esc(m.note)}</div>
+              <button class="btn btn-outline btn-sm" onclick="callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'${esc(m.provider)}',model:'${esc(m.model_id)}'})">
+                ${t.model_tier === m.tier ? 'Selected' : 'Select Preset'}
+              </button>
+            </div>
+          `).join('')}
+        </div>
+      </div>`;
+  } else if (ui.settingsTab === 'summary') {
+    const s = data.summary;
+    body = `
+      <div class="card">
+        <div class="card-title">Auto Summary & Language</div>
+        <div class="toggle-row">
+          <div><strong>Auto Summary</strong><div style="font-size:12px;color:var(--fg-muted);">Automatically generate structured notes after transcription completes.</div></div>
+          ${renderSwitch('sw-auto-summary', s.auto_summary, "callIpc('update_summary_config',{auto_summary:this.checked})", 'Auto Summary')}
+        </div>
+        <div style="margin-top:10px;">
+          <div style="font-size:12px;font-weight:500;color:var(--fg-secondary);margin-bottom:6px;">Summary Language Quick-Switch</div>
+          <div class="chip-row">
+            ${SUMMARY_LANGUAGES.map(l => `<button class="chip ${s.summary_language === l ? 'active' : ''}" onclick="callIpc('update_summary_config',{summary_language:'${l}'})">${l}</button>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">AI Provider Families</div>
+        <div class="chip-row" style="margin-bottom:12px;">
+          ${Object.keys(SUMMARY_PROVIDERS).map(p => `<button class="chip ${s.provider === p ? 'active' : ''}" onclick="callIpc('update_summary_config',{provider:'${esc(p)}',model:SUMMARY_PROVIDERS['${esc(p)}'][0]})">${esc(p)}</button>`).join('')}
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Model</label>
+            <select onchange="callIpc('update_summary_config',{model:this.value})">
+              ${(SUMMARY_PROVIDERS[s.provider] || [s.model]).map(m => `<option ${m === s.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>API Key ${s.has_api_key ? `(${esc(s.api_key_masked)})` : '(Redacted from state & logs)'}</label>
+            <input class="input" type="password" placeholder="${s.has_api_key ? 'Enter new key to replace...' : 'Optional API key...'}" onchange="callIpc('update_summary_config',{api_key:this.value});this.value=''" />
+          </div>
+          <div class="field"><label>Ollama Endpoint</label>
+            <input class="input" value="${esc(s.ollama_endpoint)}" onchange="callIpc('update_summary_config',{ollama_endpoint:this.value})" />
+          </div>
+          <div class="field"><label>Custom Endpoint</label>
+            <input class="input" value="${esc(s.custom_endpoint)}" onchange="callIpc('update_summary_config',{custom_endpoint:this.value})" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div class="card-title" style="margin:0;">Summary Templates</div>
+          <div class="toolbar-group">
+            <button class="btn btn-outline btn-sm" onclick="callIpc('import_template',{})">Import</button>
+            <button class="btn btn-primary btn-sm" onclick="createNewTemplatePrompt()">+ New</button>
+          </div>
+        </div>
+        ${data.templates.map(t => `
+          <div class="toggle-row">
+            <div>
+              <strong>${esc(t.name)}</strong> ${t.id === data.selected_template_id ? '<span class="meta-pill green">Active</span>' : ''}
+              <div style="font-size:12px;color:var(--fg-muted);">${esc(t.description)} (${t.sections.length} sections)</div>
+            </div>
+            <div class="toolbar-group">
+              <button class="btn btn-outline btn-sm" onclick="ui.viewingTemplateId='${esc(t.id)}';renderModal()">View</button>
+              <button class="btn btn-outline btn-sm" onclick="callIpc('duplicate_template',{id:'${esc(t.id)}'})">Make a copy</button>
+              <button class="btn btn-outline btn-sm" onclick="callIpc('export_template',{id:'${esc(t.id)}'})">Export</button>
+              ${t.built_in ? '' : `<button class="btn btn-danger btn-sm" onclick="callIpc('delete_template',{id:'${esc(t.id)}'})">Delete</button>`}
+            </div>
+          </div>
+        `).join('')}
+      </div>`;
+  } else if (ui.settingsTab === 'pro') {
+    const p = data.pro;
+    body = `
+      <div class="card">
+        <div class="card-title">PRO Features</div>
+        <div class="toggle-row">
+          <div><strong>Speaker Diarization</strong><div style="font-size:12px;color:var(--fg-muted);">Identify speakers and preserve hand-edited labels across re-transcriptions.</div></div>
+          ${renderSwitch('sw-diarization', p.diarization_enabled, "callIpc('update_pro_config',{diarization_enabled:this.checked})", 'Speaker Diarization')}
+        </div>
+        <div class="toggle-row">
+          <div><strong>Meeting Detection</strong><div style="font-size:12px;color:var(--fg-muted);">Monitor active calls while ignoring ${data.recordings.ignored_apps.length} configured recording apps.</div></div>
+          ${renderSwitch('sw-meeting-detection', p.meeting_detection_enabled, "callIpc('update_pro_config',{meeting_detection_enabled:this.checked})", 'Meeting Detection')}
+        </div>
+        <div class="toggle-row">
+          <div><strong>Integrations & Local Agent API</strong><div style="font-size:12px;color:var(--fg-muted);">Manage scoped API keys, webhooks, pairing, and audit log (port ${data.gateway.port}).</div></div>
+          <button class="btn btn-outline btn-sm" onclick="ui.showIntegrationsModal=true;renderModal()">Open Integrations</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">License & Plan</div>
+        <div class="toggle-row">
+          <div>
+            <strong>License Key</strong>
+            <div class="mono" style="margin-top:2px;">${ui.revealLicense ? esc(p.license_key_masked) + ' (stored safely)' : esc(p.license_key_masked)}</div>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn btn-outline btn-sm" onclick="ui.revealLicense=!ui.revealLicense;renderMain()">${ui.revealLicense ? 'Hide' : 'Reveal'}</button>
+            <button class="btn btn-outline btn-sm" onclick="callIpc('copy_to_clipboard',{text:'${esc(p.license_key_masked)}'})">Copy</button>
+            <button class="btn btn-primary btn-sm" onclick="callIpc('update_pro_config',{license_key:'MNP-LOCAL-PRO-UNLOCKED'})">${p.license_unlocked ? 'Unlocked' : 'Unlock'}</button>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-top:10px;font-size:12.5px;">
+          <div><span style="color:var(--fg-muted);">Status:</span> <strong>${esc(p.license_status)}</strong></div>
+          <div><span style="color:var(--fg-muted);">Generated:</span> ${esc(p.license_generated_on)}</div>
+          <div><span style="color:var(--fg-muted);">Activated:</span> ${esc(p.license_activated_on)}</div>
+          <div><span style="color:var(--fg-muted);">Expiry:</span> ${esc(p.license_expiry)}</div>
+        </div>
+        <div class="meta-row" style="margin-top:12px;">
+          <span class="meta-pill green">Unlocked PRO: Speaker Diarization • Auto Detect • Parakeet • Custom Words • Integrations</span>
+          <span class="meta-pill">Free Tier: Local Whisper • Standard Notes • Markdown Export</span>
+        </div>
+      </div>`;
+  } else {
+    // Full Mode Advanced tab
+    const t = data.transcription;
+    const r = data.recordings;
+    const n = data.notifications;
+    body = `
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-val">${usage.meeting_count}</div><div class="stat-lbl">Meetings</div></div>
+        <div class="stat-card"><div class="stat-val">${fmtDur(usage.total_recording_seconds)}</div><div class="stat-lbl">Recorded</div></div>
+        <div class="stat-card"><div class="stat-val">${usage.meetings_with_transcript}</div><div class="stat-lbl">Transcripts</div></div>
+        <div class="stat-card"><div class="stat-val">${usage.summaries_generated}</div><div class="stat-lbl">Summaries</div></div>
+        <div class="stat-card"><div class="stat-val">${usage.total_transcript_chars}</div><div class="stat-lbl">Characters</div></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Silero VAD & EBU R128 Audio Processing</div>
+        <div class="form-grid">
+          <div class="field"><label>VAD Sample Rate (Hz)</label><select onchange="callIpc('update_transcription',{vad_sample_rate:Number(this.value)})"><option value="16000" ${t.vad_sample_rate===16000?'selected':''}>16,000 Hz</option><option value="8000" ${t.vad_sample_rate===8000?'selected':''}>8,000 Hz</option></select></div>
+          <div class="field"><label>EBU R128 Target (LUFS)</label><input class="input" type="number" step="0.5" value="${t.loudness_target_lufs}" onchange="callIpc('update_transcription',{loudness_target_lufs:Number(this.value)})" /></div>
+          <div class="field"><label>VAD Pre-roll (ms)</label><input class="input" type="number" value="${t.vad_pre_roll_ms}" onchange="callIpc('update_transcription',{vad_pre_roll_ms:Number(this.value)})" /></div>
+          <div class="field"><label>VAD Redemption Pad (ms)</label><input class="input" type="number" value="${t.vad_redemption_ms}" onchange="callIpc('update_transcription',{vad_redemption_ms:Number(this.value)})" /></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Custom Words (Max Edit-Distance Ratio: ${t.custom_words_threshold.toFixed(2)}) & Initial Prompt</div>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field"><label>Matching Threshold (Default 0.20)</label><input class="input" type="number" step="0.05" min="0" max="0.8" value="${t.custom_words_threshold}" onchange="callIpc('update_transcription',{custom_words_threshold:Number(this.value)})" /></div>
+          <div class="field"><label>Initial Prompt</label><input class="input" value="${esc(t.initial_prompt)}" onchange="callIpc('update_transcription',{initial_prompt:this.value})" /></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <input id="cw-term" class="input" placeholder="Spoken term" />
+          <input id="cw-repl" class="input" placeholder="Replacement" />
+          <button class="btn btn-outline btn-sm" onclick="addCustomWord()">+ Add Word</button>
+        </div>
+        ${t.custom_words.map((w, idx) => `<div class="toggle-row"><span><strong>${esc(w.term)}</strong> → ${esc(w.replacement)}</span><button class="btn btn-outline btn-sm" onclick="callIpc('delete_custom_word',{index:${idx}})">Remove</button></div>`).join('')}
+      </div>
+      <div class="card">
+        <div class="card-title">Ignored Apps (${r.ignored_apps.length}) & Notifications</div>
+        <div class="field" style="margin-bottom:10px;"><label>Ignored Bundle IDs (comma-separated)</label><input class="input mono" value="${esc(r.ignored_apps.join(', '))}" onchange="callIpc('update_recordings',{ignored_apps:this.value})" /></div>
+        <div class="form-grid">
+          <div class="field"><label>Primary Reminder (min)</label><input class="input" type="number" value="${n.meeting_reminder_primary_min}" onchange="callIpc('update_notifications',{meeting_reminder_primary_min:Number(this.value)})" /></div>
+          <div class="field"><label>Secondary Reminder (min)</label><input class="input" type="number" value="${n.meeting_reminder_secondary_min}" onchange="callIpc('update_notifications',{meeting_reminder_secondary_min:Number(this.value)})" /></div>
+        </div>
+      </div>`;
+  }
+
+  return `<div class="page-wrap"><div class="page-inner">
+    <div class="page-title">Settings</div>
+    <div class="page-desc">Persisted automatically to Application Support. Current mode: <strong>${data.ui_mode === 'simple' ? 'Simple' : 'Full'}</strong>.</div>
+    <div class="tabs-bar" id="settings-tabs-bar">
+      ${tabs.map(([id, lbl]) => `<button class="tab-btn ${ui.settingsTab === id ? 'active' : ''}" data-settings-tab="${id}" onclick="ui.settingsTab='${id}';renderMain()">${lbl}</button>`).join('')}
+    </div>
+    ${body}
+  </div></div>`;
+}
+
+function renderSpeakersPage() {
+  const data = ui.snapshot.data;
+  return `<div class="page-wrap"><div class="page-inner">
+    <div class="page-title">Speaker Profiles</div>
+    <div class="page-desc">Manage voice profiles and speaker identification defaults (Mode: ${esc(data.pro.diarization_mode)}, Local Mic: ${esc(data.pro.local_speaker_label)}).</div>
+    <div class="card">
+      <div style="display:flex;gap:8px;">
+        <input id="sp-name" class="input" placeholder="Speaker full name" />
+        <input id="sp-role" class="input" placeholder="Role / team" />
+        <button class="btn btn-primary btn-sm" onclick="addSpeaker()">+ Add Profile</button>
+      </div>
+    </div>
+    ${data.speaker_profiles.map(s => `
+      <div class="card" style="display:flex;align-items:center;justify-content:space-between;">
+        <div><strong>${esc(s.display_name)}</strong> <span class="meta-pill">${esc(s.speaker_key)}</span><div style="font-size:12px;color:var(--fg-muted);">${esc(s.role)} • ${s.sample_count} samples</div></div>
+        <button class="btn btn-outline btn-sm" onclick="callIpc('delete_speaker_profile',{id:'${esc(s.id)}'})">Remove</button>
+      </div>
+    `).join('')}
+  </div></div>`;
+}
+
+function renderIntegrationsContent() {
+  const g = ui.snapshot.data.gateway;
+  return `
+    <div class="card">
+      <div class="card-title">Local Agent API Gateway (Port ${g.port})</div>
+      <div class="toggle-row"><span>Enable Gateway</span>${renderSwitch('sw-gateway-enabled', g.enabled, "callIpc('update_gateway',{enabled:this.checked})", 'Enable Gateway')}</div>
+      <div class="toggle-row"><span>Pairing Window</span><button class="btn btn-outline btn-sm" onclick="callIpc('update_gateway',{pairing_window_active:${!g.pairing_window_active}})">${g.pairing_window_active ? 'Active: ' + esc(g.pairing_code) : 'Open Pairing'}</button></div>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <input id="gw-key-name" class="input" placeholder="New consumer name..." />
+        <button class="btn btn-primary btn-sm" onclick="mintGatewayKey()">+ Mint Key</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Scoped API Keys (${g.keys.length})</div>
+      ${g.keys.map(k => `<div class="toggle-row"><div><strong>${esc(k.name)}</strong> <span class="mono">${esc(k.token_preview)}</span></div><button class="btn btn-danger btn-sm" onclick="callIpc('update_gateway',{revoke_key_id:'${esc(k.id)}'})">Revoke</button></div>`).join('')}
+    </div>
+    <div class="card">
+      <div class="card-title">Audit Log</div>
+      <div class="doc-table-wrap"><table><thead><tr><th>Time</th><th>Consumer</th><th>Method</th><th>Path</th><th>Status</th></tr></thead><tbody>
+        ${g.audit_log.map(a => `<tr><td class="mono">${esc(a.timestamp)}</td><td>${esc(a.consumer)}</td><td>${esc(a.method)}</td><td class="mono">${esc(a.path)}</td><td>${a.status}</td></tr>`).join('')}
+      </tbody></table></div>
+    </div>`;
+}
+
+function renderMain() {
+  if (!ui.snapshot) return;
+  const data = ui.snapshot.data;
+  if (data.ui_mode === 'simple' && ['speakers', 'templates', 'integrations'].includes(ui.nav)) {
+    ui.nav = 'meetings';
+  }
+
+  // Capture capability banner
+  const capBanner = document.getElementById('capture-banner');
+  if (ui.showCaptureNotice) {
+    capBanner.classList.remove('hidden');
+    capBanner.innerHTML = `<span>${esc(ui.snapshot.capture.status_message)}</span><button class="btn btn-outline btn-sm" onclick="ui.showCaptureNotice=false;renderMain()">Dismiss</button>`;
+  } else {
+    capBanner.classList.add('hidden');
+  }
+
+  // Active job banner
+  const jobSlot = document.getElementById('job-banner-slot');
+  const job = ui.snapshot.active_job;
+  if (job) {
+    jobSlot.innerHTML = `<div class="job-banner">
+      <div class="job-row">
+        <div><strong>${esc(job.label)}</strong> — <span style="color:var(--fg-muted)">${esc(job.stage)}</span></div>
+        <button class="btn btn-outline btn-sm" onclick="callIpc('cancel_job',{})">${job.completed || job.cancelled ? 'Dismiss' : 'Cancel'}</button>
+      </div>
+      <div class="progress-track"><div class="progress-fill" style="width:${job.progress}%"></div></div>
+    </div>`;
+  } else {
+    jobSlot.innerHTML = '';
+  }
+
+  // Main content
+  const el = document.getElementById('main-content');
+  if (ui.nav === 'meetings') el.innerHTML = renderMeetingWorkspace();
+  else if (ui.nav === 'settings') el.innerHTML = renderSettingsView();
+  else if (ui.nav === 'speakers') el.innerHTML = renderSpeakersPage();
+  else if (ui.nav === 'templates') { ui.settingsTab = 'summary'; el.innerHTML = renderSettingsView(); }
+  else if (ui.nav === 'integrations') el.innerHTML = `<div class="page-wrap"><div class="page-inner"><div class="page-title">Integrations & API</div>${renderIntegrationsContent()}</div></div>`;
+
+  // Floating recording status pill (reference wording: Ready (Cmd+Shift+R) / Record, with truthful notes-only session state)
+  const pillSlot = document.getElementById('floating-pill-slot');
+  if (data.recordings.floating_pill_enabled) {
+    const active = ui.notesSessionActive;
+    pillSlot.innerHTML = `<div class="floating-pill ${active ? 'recording' : ''}" id="recording-status-pill">
+      <span class="pill-dot"></span>
+      <span>${active ? 'Notes Session (No Audio Capture)' : 'Ready (' + esc(data.recordings.custom_shortcut) + ')'}</span>
+      <button id="pill-record-btn" onclick="toggleRecordingFlow()">${active ? 'Stop' : 'Record'}</button>
+    </div>`;
+  } else {
+    pillSlot.innerHTML = '';
+  }
+}
+
+function renderTranscriptSlot() {
+  const m = currentMeeting();
+  const slot = document.getElementById('transcript-list-slot');
+  if (m && slot) slot.innerHTML = renderTranscriptList(m);
+}
+
+function renderModal() {
+  const slot = document.getElementById('modal-slot');
+  if (ui.showAbout) {
+    slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.showAbout=false;renderModal()}">
+      <div class="modal" id="about-modal">
+        <div style="font-size:16px;font-weight:700;margin-bottom:6px;">About Meetily Pro (Independent Recreation)</div>
+        <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:10px;"><strong>Version 1.11.2</strong> — Independent recreation built for Simple (Meetily Pro v1.11.2) and Full workspace modes. Not the signed vendor build.</p>
+        <p style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">All state is persisted atomically under Application Support. API keys are stored separately and redacted from UI, toasts, and logs.</p>
+        <p style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:14px;">Capability status: Live microphone/system audio capture, ONNX diarization, local GGUF inference, and live cloud AI calls are not linked in this build and remain explicitly labeled.</p>
+        <div style="text-align:right;"><button class="btn btn-primary btn-sm" onclick="ui.showAbout=false;renderModal()">Close</button></div>
+      </div>
+    </div>`;
+  } else if (ui.showIntegrationsModal) {
+    slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.showIntegrationsModal=false;renderModal()}">
+      <div class="modal" style="width:620px;max-height:80vh;overflow-y:auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong>Integrations & Local Agent API</strong>
+          <button class="btn btn-outline btn-sm" onclick="ui.showIntegrationsModal=false;renderModal()">Close</button>
+        </div>
+        ${renderIntegrationsContent()}
+      </div>
+    </div>`;
+  } else if (ui.viewingTemplateId) {
+    const t = ui.snapshot.data.templates.find(x => x.id === ui.viewingTemplateId);
+    slot.innerHTML = t ? `<div class="modal-backdrop" onclick="if(event.target===this){ui.viewingTemplateId=null;renderModal()}">
+      <div class="modal">
+        <div style="font-size:16px;font-weight:700;margin-bottom:4px;">${esc(t.name)}</div>
+        <div style="font-size:12.5px;color:var(--fg-muted);margin-bottom:12px;">${esc(t.description)}</div>
+        ${t.sections.map(s => `<div style="padding:6px 0;border-bottom:1px solid var(--border-soft);"><strong>${esc(s.title)}</strong> <span class="meta-pill">${esc(s.format)}</span><div style="font-size:12px;color:var(--fg-muted);">${esc(s.instruction)}</div></div>`).join('')}
+        <div style="text-align:right;margin-top:12px;"><button class="btn btn-primary btn-sm" onclick="ui.viewingTemplateId=null;renderModal()">Close</button></div>
+      </div>
+    </div>` : '';
+  } else {
+    slot.innerHTML = '';
+  }
+}
+
+function renderToast() {
+  const slot = document.getElementById('toast-slot');
+  slot.innerHTML = ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : '';
+}
+
+function renderAll() {
+  renderSidebarNav();
+  renderSidebarMeetings();
+  renderMain();
+  renderModal();
+  renderToast();
+}
+
+// Actions
+function setNav(n) { ui.nav = n; renderAll(); }
+function openSettingsTab(tab) { ui.nav = 'settings'; ui.settingsTab = tab; renderAll(); }
+function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; callIpc('select_meeting', { id }); }
+function toggleEditSeg(id) { ui.editingSegId = ui.editingSegId === id ? null : id; renderTranscriptSlot(); }
+function onMeetingSearchInput(val) { ui.meetingSearch = val; renderTranscriptSlot(); }
+function toggleRecordingFlow() {
+  if (ui.notesSessionActive) {
+    ui.notesSessionActive = false;
+    showToast('Ended notes-only session (no audio file was recorded)');
+    renderMain();
+    return;
+  }
+  ui.notesSessionActive = true;
+  ui.showCaptureNotice = true;
+  ui.nav = 'meetings';
+  ui.meetingTab = 'transcript';
+  callIpc('create_meeting', {});
+}
+function startMeetingFlow() { toggleRecordingFlow(); }
+function submitNewSegment(mid) {
+  const inp = document.getElementById('new-seg-input');
+  if (!inp || !inp.value.trim()) return;
+  const text = inp.value.trim();
+  inp.value = '';
+  callIpc('add_transcript_segment', { meeting_id: mid, text });
+}
+function copySummary() {
+  const m = currentMeeting();
+  if (!m || !m.summary) { showToast('No summary to copy'); return; }
+  callIpc('copy_to_clipboard', { text: m.summary.markdown });
+}
+function copyTranscript() {
+  const m = currentMeeting();
+  if (!m) return;
+  const txt = m.segments.map(s => `[${s.timestamp}] ${s.speaker_name}: ${s.text}`).join('\n');
+  callIpc('copy_to_clipboard', { text: txt });
+}
+function createNewTemplatePrompt() {
+  callIpc('create_template', { name: 'Custom Team Sync', description: 'User-defined sections', sections: 'Overview, Decisions, Action Items' });
+}
+function addCustomWord() {
+  const term = document.getElementById('cw-term')?.value || '';
+  const replacement = document.getElementById('cw-repl')?.value || '';
+  callIpc('add_custom_word', { term, replacement });
+}
+function addSpeaker() {
+  const display_name = document.getElementById('sp-name')?.value || '';
+  const role = document.getElementById('sp-role')?.value || '';
+  callIpc('add_speaker_profile', { display_name, role });
+}
+function mintGatewayKey() {
+  const name = document.getElementById('gw-key-name')?.value || 'Agent Client';
+  callIpc('update_gateway', { mint_key_name: name });
+}
+
+// Stable event listeners (attached once; never lose caret!)
+document.getElementById('global-search-input').addEventListener('input', (e) => {
+  ui.globalSearch = e.target.value;
+  renderSidebarMeetings();
+});
+document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+  if (!ui.snapshot) return;
+  callIpc('set_dark_mode', { dark: !ui.snapshot.data.dark_mode });
+});
+document.getElementById('btn-start-recording').addEventListener('click', startMeetingFlow);
+document.getElementById('btn-import-audio').addEventListener('click', () => callIpc('import_audio_file', {}));
+document.getElementById('btn-open-settings').addEventListener('click', () => { ui.nav = 'settings'; renderAll(); });
+document.getElementById('btn-open-about').addEventListener('click', () => { ui.showAbout = true; renderModal(); });
+
+// Bootstrap from Rust IPC
+callIpc('bootstrap', {});
+</script>
+</body>
+</html>

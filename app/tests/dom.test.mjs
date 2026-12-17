@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { spawn } from 'node:child_process';
+import test from 'node:test';
+
+const APP_DIR = path.resolve(import.meta.dirname, '..');
+const HTML_PATH = path.join(APP_DIR, 'web', 'index.html');
+const BIN_PATH = path.join(APP_DIR, 'target', 'debug', 'meetily-pro-rebuild');
+
+function createMiniDom(html) {
+  const elements = new Map();
+  const makeEl = (id, tag = 'div') => ({
+    id,
+    tagName: tag.toUpperCase(),
+    value: '',
+    innerHTML: '',
+    className: '',
+    classList: {
+      set: new Set(),
+      add(c) { this.set.add(c); },
+      remove(c) { this.set.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (this.set.has(c)) this.set.delete(c); else this.set.add(c);
+        } else if (force) this.set.add(c); else this.set.delete(c);
+      },
+      contains(c) { return this.set.has(c); }
+    },
+    listeners: {},
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    dispatch(ev, obj = {}) { (this.listeners[ev] || []).forEach(fn => fn({ target: this, ...obj })); },
+  });
+
+  // Register all static IDs present in index.html
+  for (const m of html.matchAll(/id="([^"]+)"/g)) {
+    elements.set(m[1], makeEl(m[1]));
+  }
+  const body = makeEl('body', 'body');
+
+  const document = {
+    body,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, makeEl(id));
+      return elements.get(id);
+    },
+  };
+  return { document, elements };
+}
+
+class RustIpcClient {
+  constructor(dataDir) {
+    this.proc = spawn(BIN_PATH, ['--ipc-stdio'], {
+      env: { ...process.env, MEETNOTE_DATA_DIR: dataDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.buf = '';
+    this.waiters = [];
+    this.proc.stdout.on('data', (chunk) => {
+      this.buf += chunk.toString('utf8');
+      let nl;
+      while ((nl = this.buf.indexOf('\n')) !== -1) {
+        const line = this.buf.slice(0, nl).trim();
+        this.buf = this.buf.slice(nl + 1);
+        if (!line) continue;
+        const parsed = JSON.parse(line);
+        const w = this.waiters.shift();
+        if (w) w(parsed);
+      }
+    });
+  }
+
+  sendRaw(rawJson) {
+    return new Promise((resolve) => {
+      this.waiters.push(resolve);
+      this.proc.stdin.write(rawJson + '\n');
+    });
+  }
+
+  close() {
+    this.proc.kill();
+  }
+}
+
+function mountFrontend(ipcClient) {
+  const html = fs.readFileSync(HTML_PATH, 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*)<\/script>/);
+  assert.ok(scriptMatch, 'index.html must contain inline script');
+  const { document } = createMiniDom(html);
+
+  const sandbox = {
+    window: {},
+    document,
+    console,
+    setTimeout,
+    clearTimeout,
+    JSON,
+    Map,
+    Set,
+    Promise,
+    Number,
+    String,
+    Object,
+    Array,
+    Math,
+  };
+  sandbox.window = sandbox;
+  sandbox.__meetnoteTestTransport = (msg) => {
+    ipcClient.sendRaw(msg).then((resp) => sandbox.__meetnoteReceive(resp));
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(scriptMatch[1], sandbox);
+  return { sandbox, document };
+}
+
+test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, CRUD, templates, export, import', async () => {
+  assert.ok(fs.existsSync(BIN_PATH), `Expected compiled binary at ${BIN_PATH}`);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meetnote-dom-test-'));
+
+  let ipc = new RustIpcClient(dataDir);
+  let { sandbox, document } = mountFrontend(ipc);
+
+  try {
+    // 1. Bootstrap & verify default Simple mode branding, pill, and NO Pro sidebar navigation
+    const rawHtml = fs.readFileSync(HTML_PATH, 'utf8');
+    assert.ok(rawHtml.includes('<title>Meetily Pro</title>'), 'Document title must be Meetily Pro');
+    assert.ok(rawHtml.includes('<span>Meetily</span>'), 'Visible sidebar brand must be Meetily Pro');
+
+    const boot = await sandbox.callIpc('bootstrap', {});
+    assert.equal(boot.ok, true);
+    assert.equal(boot.snapshot.data.ui_mode, 'simple');
+
+    // Verify corrected status-control pill wording (Ready / Record, not Notes Mode / New Note)
+    const pillHtml = document.getElementById('floating-pill-slot').innerHTML;
+    assert.ok(pillHtml.includes('Ready (Cmd+Shift+R)'), 'Pill must show Ready (Cmd+Shift+R)');
+    assert.ok(pillHtml.includes('>Record<'), 'Pill button must read Record');
+    assert.ok(!pillHtml.includes('Notes Mode'), 'Pill must not say Notes Mode');
+
+    // Verify About modal identifies independent recreation & truthful capability status
+    document.getElementById('btn-open-about').dispatch('click');
+    const aboutHtml = document.getElementById('modal-slot').innerHTML;
+    assert.ok(aboutHtml.includes('Independent Recreation'), 'About must state independent recreation');
+    assert.ok(aboutHtml.includes('1.11.2'), 'About must display version 1.11.2');
+    assert.ok(aboutHtml.includes('not linked'), 'About must disclose unlinked audio/model backends');
+
+    const navHtmlSimple = document.getElementById('sidebar-nav').innerHTML;
+    assert.ok(navHtmlSimple.includes('Home'));
+    assert.ok(!navHtmlSimple.includes('Speaker Profiles'), 'Simple mode must hide Speaker Profiles');
+    assert.ok(!navHtmlSimple.includes('Integrations & API'), 'Simple mode must hide Integrations & API');
+
+    // 2. Verify search input node stability (no caret loss)
+    const searchInputBefore = document.getElementById('global-search-input');
+    searchInputBefore.value = 'Sample';
+    searchInputBefore.dispatch('input');
+    assert.strictEqual(document.getElementById('global-search-input'), searchInputBefore);
+
+    // 3. Verify all 5 Simple Settings tabs render their controls & true switch controls on Recordings
+    for (const [tab, expectedText] of [
+      ['general', 'Automatically delete after'],
+      ['recordings', 'Start Recording Automatically'],
+      ['transcription', 'Local Model Presets'],
+      ['summary', 'Summary Language Quick-Switch'],
+      ['pro', 'Speaker Diarization'],
+    ]) {
+      sandbox.openSettingsTab(tab);
+      const html = document.getElementById('main-content').innerHTML;
+      assert.ok(html.includes(expectedText), `Settings tab '${tab}' missing '${expectedText}'`);
+      if (tab === 'recordings') {
+        for (const swId of ['sw-floating-pill', 'sw-auto-start', 'sw-auto-stop', 'sw-save-audio', 'sw-rec-start-notif']) {
+          assert.ok(html.includes(`id="${swId}"`), `Recordings tab missing switch ${swId}`);
+        }
+        assert.ok(html.includes('role="switch"'), 'Recordings toggles must render as role="switch"');
+      }
+    }
+
+    // 4. Change settings + switch to Full mode, restart Rust IPC process, verify retained
+    await sandbox.callIpc('set_ui_mode', { mode: 'full' });
+    await sandbox.callIpc('update_general', { auto_delete_days: 30, notifications_enabled: false });
+    await sandbox.callIpc('update_recordings', { auto_record_start_delay_seconds: 25, auto_record_end_delay_seconds: 90 });
+
+    const navHtmlFull = document.getElementById('sidebar-nav').innerHTML;
+    assert.ok(navHtmlFull.includes('Speaker Profiles'), 'Full mode must show Speaker Profiles');
+    assert.ok(navHtmlFull.includes('Templates'), 'Full mode must show Templates');
+    assert.ok(navHtmlFull.includes('Integrations & API'), 'Full mode must show Integrations & API');
+
+    // Simulate full app restart with a brand new Rust IPC process
+    ipc.close();
+    ipc = new RustIpcClient(dataDir);
+    ({ sandbox, document } = mountFrontend(ipc));
+    const reboot = await sandbox.callIpc('bootstrap', {});
+    assert.equal(reboot.snapshot.data.ui_mode, 'full');
+    assert.equal(reboot.snapshot.data.general.auto_delete_days, 30);
+    assert.equal(reboot.snapshot.data.general.notifications_enabled, false);
+    assert.equal(reboot.snapshot.data.recordings.auto_record_start_delay_seconds, 25);
+    assert.equal(reboot.snapshot.data.recordings.auto_record_end_delay_seconds, 90);
+
+    // 5. Meeting create / rename / delete
+    const created = await sandbox.callIpc('create_meeting', { title: 'DOM E2E Meeting' });
+    const mid = created.result.meeting_id;
+    assert.ok(mid);
+    await sandbox.callIpc('rename_meeting', { id: mid, title: 'DOM E2E Meeting Renamed' });
+    await sandbox.callIpc('add_transcript_segment', { meeting_id: mid, text: 'Decision: test paraket fuzzy match.' });
+
+    // 6. Transcript speaker edit
+    const assigned = await sandbox.callIpc('assign_segment_speaker', { meeting_id: mid, segment_id: 1, speaker_name: 'Maya Chen' });
+    const meetingObj = assigned.snapshot.data.meetings.find(m => m.id === mid);
+    assert.equal(meetingObj.title, 'DOM E2E Meeting Renamed');
+    assert.equal(meetingObj.segments[0].speaker_name, 'Maya Chen');
+    assert.ok(meetingObj.segments[0].text.includes('Parakeet'));
+
+    // 7. Template selection changing summary structure
+    const sumStd = await sandbox.callIpc('generate_summary', { meeting_id: mid, template_id: 'standard_meeting' });
+    const mdStd = sumStd.snapshot.data.meetings.find(m => m.id === mid).summary.markdown;
+    assert.ok(mdStd.includes('## Key Decisions'));
+
+    const sumStandup = await sandbox.callIpc('generate_summary', { meeting_id: mid, template_id: 'daily_standup' });
+    const mdStandup = sumStandup.snapshot.data.meetings.find(m => m.id === mid).summary.markdown;
+    assert.ok(mdStandup.includes('## Yesterday'));
+    assert.ok(mdStandup.includes('## Blockers'));
+
+    // 8. Real export file creation
+    const exp = await sandbox.callIpc('export_meeting', { meeting_id: mid, format: 'md' });
+    assert.equal(exp.ok, true);
+    assert.ok(fs.existsSync(exp.result.path), 'Exported MD file must exist on disk');
+    const expText = fs.readFileSync(exp.result.path, 'utf8');
+    assert.ok(expText.includes('DOM E2E Meeting Renamed'));
+
+    // 9. Real import selection + cancel flow
+    const sampleFile = path.join(dataDir, 'board_call.wav');
+    fs.writeFileSync(sampleFile, Buffer.from('RIFF0000WAVEfmt '));
+    const imp = await sandbox.callIpc('import_audio_file', { path: sampleFile });
+    assert.equal(imp.ok, true);
+    const impMeeting = imp.snapshot.data.meetings.find(m => m.id === imp.result.meeting_id);
+    assert.equal(impMeeting.title, 'board_call');
+    assert.equal(impMeeting.audio_size_bytes, 16);
+
+    const impCancel = await sandbox.callIpc('import_audio_file', { path: sampleFile, simulate_cancel: true });
+    assert.equal(impCancel.snapshot.active_job.cancelled, true);
+
+    // Delete created meeting
+    const del = await sandbox.callIpc('delete_meeting', { id: mid });
+    assert.ok(!del.snapshot.data.meetings.some(m => m.id === mid));
+  } finally {
+    ipc.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
