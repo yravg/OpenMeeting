@@ -88,6 +88,20 @@ pub struct Meeting {
     pub model_used: String,
     pub audio_path: Option<String>,
     pub audio_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub audio_sample_rate: Option<u32>,
+    #[serde(default)]
+    pub audio_channels: Option<u16>,
+    #[serde(default)]
+    pub audio_bit_depth: Option<u16>,
+    #[serde(default)]
+    pub audio_codec: Option<String>,
+    #[serde(default)]
+    pub audio_modified_at: Option<String>,
+    #[serde(default)]
+    pub audio_url: Option<String>,
+    #[serde(default)]
+    pub transcription_note: Option<String>,
     pub diarized: bool,
     pub segments: Vec<TranscriptSegment>,
     pub summary: Option<SummaryRecord>,
@@ -278,6 +292,8 @@ pub struct SecretsStore {
     pub transcription_api_key: Option<String>,
     pub summary_api_key: Option<String>,
     pub license_key: Option<String>,
+    #[serde(default)]
+    pub gateway_tokens: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -692,6 +708,13 @@ impl AppData {
             model_used: "parakeet-tdt-0.6b-v3-int8".into(),
             audio_path: None,
             audio_size_bytes: None,
+            audio_sample_rate: None,
+            audio_channels: None,
+            audio_bit_depth: None,
+            audio_codec: None,
+            audio_modified_at: None,
+            audio_url: None,
+            transcription_note: None,
             diarized: true,
             segments: vec![
                 TranscriptSegment {

@@ -1,3 +1,4 @@
+use crate::audio::{list_input_devices, probe_audio_metadata, transcribe_audio_file};
 use crate::models::*;
 use chrono::Local;
 use std::collections::HashMap;
@@ -512,39 +513,17 @@ pub fn apply_retranscription(
     }
 }
 
-/// Probes real audio file duration using macOS `afinfo` if available.
-pub fn probe_audio_duration_seconds(path: &Path) -> Option<f64> {
-    let out = Command::new("afinfo").arg(path).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("estimated duration:") {
-            let num = rest.split_whitespace().next()?;
-            if let Ok(secs) = num.parse::<f64>() {
-                if secs.is_finite() && secs >= 0.0 {
-                    return Some(secs);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Inspects a real file on disk and builds a truthful imported meeting entry without
-/// fabricating duration or spoken transcript lines.
+/// Copies/references a real audio file, probes its real container metadata (`ffprobe`/`afinfo`/`hound`),
+/// runs real macOS Speech transcription + energy segmentation (300 ms pre-roll, 400 ms redemption),
+/// and builds a truthful meeting without fabricating spoken dialogue.
 pub fn inspect_and_create_imported_meeting(
     path: &Path,
-    provider: &str,
-    model: &str,
+    recordings_dir: &Path,
+    data_dir: &Path,
+    transcription_cfg: &TranscriptionConfig,
     diarized: bool,
 ) -> Result<Meeting, String> {
-    let meta =
-        fs::metadata(path).map_err(|e| format!("Cannot read file {}: {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("Selected path is not a file: {}", path.display()));
-    }
+    let meta = probe_audio_metadata(path)?;
     let file_name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -553,22 +532,100 @@ pub fn inspect_and_create_imported_meeting(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(file_name);
-    let duration_seconds = probe_audio_duration_seconds(path);
+
     let now = Local::now();
     let id = format!("mtg-imp-{}", now.format("%Y%m%d%H%M%S%3f"));
+
+    // Copy into recordings/imports/ so the loopback audio server always has a local playable copy
+    let imports_dir = recordings_dir.join("imports");
+    let _ = fs::create_dir_all(&imports_dir);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("wav");
+    let local_copy = imports_dir.join(format!("{id}.{ext}"));
+    let playable_path = if fs::copy(path, &local_copy).is_ok() {
+        local_copy
+    } else {
+        path.to_path_buf()
+    };
+
+    let report = transcribe_audio_file(
+        &playable_path,
+        data_dir,
+        &transcription_cfg.language,
+        transcription_cfg.vad_pre_roll_ms,
+        transcription_cfg.vad_redemption_ms,
+    );
+
+    let mut segments: Vec<TranscriptSegment> = Vec::new();
+    if report.used_speech_framework && !report.chunks.is_empty() {
+        for (i, ch) in report.chunks.iter().enumerate() {
+            let cleaned = apply_custom_words(&ch.text, transcription_cfg);
+            segments.push(TranscriptSegment {
+                id: (i as u64) + 1,
+                timestamp: format_duration(ch.start_sec),
+                audio_start_time: ch.start_sec,
+                audio_end_time: ch.end_sec,
+                speaker_key: "UNATTRIBUTED".into(),
+                speaker_name: "Unattributed".into(),
+                text: cleaned,
+                confidence: ch.confidence,
+                hand_edited_speaker: false,
+            });
+        }
+    } else if !report.energy_intervals.is_empty() {
+        for (i, iv) in report.energy_intervals.iter().take(40).enumerate() {
+            segments.push(TranscriptSegment {
+                id: (i as u64) + 1,
+                timestamp: format_duration(iv.start_sec),
+                audio_start_time: iv.start_sec,
+                audio_end_time: iv.end_sec,
+                speaker_key: "UNATTRIBUTED".into(),
+                speaker_name: "Unattributed".into(),
+                text: format!(
+                    "[Speech energy {:.1}s–{:.1}s, RMS {:.2} — {}]",
+                    iv.start_sec, iv.end_sec, iv.rms, report.engine_note
+                ),
+                confidence: iv.rms.clamp(0.1, 0.99),
+                hand_edited_speaker: false,
+            });
+        }
+    }
+
+    let note = if report.used_speech_framework {
+        format!(
+            "{} Speaker diarization unavailable; segments labeled Unattributed.",
+            report.engine_note
+        )
+    } else {
+        format!(
+            "{} ({} speech energy segment(s) detected with 300ms pre-roll / 400ms redemption.)",
+            report.engine_note,
+            report.energy_intervals.len()
+        )
+    };
 
     Ok(Meeting {
         id,
         title: stem.to_string(),
         created_at: now.format("%Y-%m-%d %H:%M").to_string(),
-        duration_seconds,
+        duration_seconds: meta.duration_seconds,
         status: MeetingStatus::Completed,
-        engine_used: provider.to_string(),
-        model_used: model.to_string(),
-        audio_path: Some(path.to_string_lossy().to_string()),
-        audio_size_bytes: Some(meta.len()),
+        engine_used: if report.used_speech_framework {
+            "macOS Speech Framework (On-Device)".into()
+        } else {
+            transcription_cfg.provider.clone()
+        },
+        model_used: transcription_cfg.model.clone(),
+        audio_path: Some(playable_path.to_string_lossy().to_string()),
+        audio_size_bytes: Some(meta.file_size_bytes),
+        audio_sample_rate: meta.sample_rate,
+        audio_channels: meta.channels,
+        audio_bit_depth: meta.bit_depth,
+        audio_codec: meta.codec,
+        audio_modified_at: meta.modified_at,
+        audio_url: None,
+        transcription_note: Some(note),
         diarized,
-        segments: Vec::new(),
+        segments,
         summary: None,
     })
 }
@@ -755,12 +812,16 @@ pub fn check_model_readiness(data_dir: &Path) -> Vec<ModelReadiness> {
 }
 
 pub fn probe_capture_capability() -> CaptureCapability {
-    // Truthful report: this rebuild does not link a CoreAudio/ScreenCaptureKit capture engine yet,
-    // so live audio capture is explicitly marked unsupported rather than simulated.
+    let mic_devices = list_input_devices();
+    let has_mic = !mic_devices.is_empty();
     CaptureCapability {
-        live_audio_supported: false,
-        mic_devices: vec!["System Default Microphone".into()],
-        system_devices: vec!["System Default Output".into()],
-        status_message: "Live audio capture backend is not linked in this build. You can still create meetings, take live notes, edit transcripts, import real audio files, and export.".into(),
+        live_audio_supported: has_mic,
+        mic_devices,
+        system_devices: vec!["System Audio (Requires ScreenCaptureKit — not linked)".into()],
+        status_message: if has_mic {
+            "Native cpal microphone capture (16 kHz mono WAV) and macOS Speech transcription are ready. System audio loopback and ONNX diarization remain unlinked.".into()
+        } else {
+            "No microphone input device detected. Grant Microphone permission in System Settings > Privacy & Security > Microphone.".into()
+        },
     }
 }

@@ -61,7 +61,26 @@
     width: 256px; min-width: 256px; background: var(--bg);
     border-right: 1px solid var(--border);
     display: flex; flex-direction: column; height: 100%;
+    transition: width 0.16s ease, min-width 0.16s ease;
   }
+  .sidebar.collapsed { width: 64px; min-width: 64px; }
+  .sidebar.collapsed .brand span,
+  .sidebar.collapsed .sidebar-search,
+  .sidebar.collapsed .folder-hdr,
+  .sidebar.collapsed .meetings-scroll,
+  .sidebar.collapsed .nav-item span,
+  .sidebar.collapsed .sidebar-footer span,
+  .sidebar.collapsed .footer-about { display: none; }
+
+  .audio-bar {
+    padding: 8px 16px; border-bottom: 1px solid var(--border-soft);
+    background: var(--bg-subtle); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .audio-bar input[type="range"] { flex: 1; min-width: 110px; accent-color: var(--primary); cursor: pointer; }
+  .vu-wrap { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-muted); }
+  .vu-track { width: 72px; height: 7px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; border: 1px solid var(--border); }
+  .vu-fill { height: 100%; width: 0%; background: #10b981; transition: width 0.08s linear; }
+  .vu-fill.hot { background: #ef4444; }
   .sidebar-header {
     height: 52px; padding: 0 12px;
     display: flex; align-items: center; justify-content: space-between;
@@ -385,7 +404,12 @@
         <span>Meetily</span>
         <span class="pro-badge">PRO</span>
       </div>
-      <button class="icon-btn" id="theme-toggle-btn" title="Toggle theme"></button>
+      <div style="display:flex;gap:2px;">
+        <button class="icon-btn" id="theme-toggle-btn" title="Toggle theme"></button>
+        <button class="icon-btn" id="btn-collapse-sidebar" title="Collapse sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="sidebar-search">
@@ -473,9 +497,15 @@ const ui = {
   showAbout: false,
   showIntegrationsModal: false,
   viewingTemplateId: null,
+  revealLicense: false,
   revealedLicenseKey: null,
   showCaptureNotice: false,
-  notesSessionActive: false,
+  sidebarCollapsed: false,
+  showCustomPrompt: false,
+  audioSpeed: 1,
+  audioCurrentTime: 0,
+  audioPlaying: false,
+  playbackLevel: 0,
   snapshot: null,
   toast: null,
 };
@@ -678,6 +708,7 @@ function renderSidebarMeetings() {
           <span>${fmtDur(m.duration_seconds)}</span>
         </div>
       </div>
+      <button class="del-btn" title="Rename meeting" onclick="event.stopPropagation();promptSidebarRename('${esc(m.id)}','${esc(m.title)}')">✎</button>
       <button class="del-btn" title="Delete meeting" onclick="event.stopPropagation();callIpc('delete_meeting',{id:'${esc(m.id)}'})">×</button>
     </div>
   `).join('');
@@ -701,10 +732,14 @@ function renderTranscriptList(m) {
       <div class="turn-hdr">
         <div class="turn-left">
           <button class="speaker-tag" style="background:${speakerColor(seg.speaker_name)}" title="Click to reassign speaker" onclick="callIpc('assign_segment_speaker',{meeting_id:'${esc(m.id)}',segment_id:${seg.id}})">${esc(seg.speaker_name)}</button>
-          <span class="mono">${esc(seg.timestamp)}</span>
+          <button class="btn btn-outline btn-sm" style="padding:1px 6px;font-size:10.5px;" title="Apply reassigned speaker to all turns by this speaker" onclick="callIpc('assign_segment_speaker',{meeting_id:'${esc(m.id)}',segment_id:${seg.id},apply_to_all:true})">Apply to all</button>
+          <span class="mono" style="cursor:pointer;" title="Seek audio to timestamp" onclick="seekAudioTo(${Number(seg.audio_start_time || 0)})">${esc(seg.timestamp)}</span>
           ${seg.hand_edited_speaker ? '<span class="verified-tag">Verified</span>' : ''}
         </div>
-        <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="toggleEditSeg(${seg.id})">${ui.editingSegId === seg.id ? 'Done' : 'Edit'}</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="mono" data-seg-confidence="${seg.id}">${Math.round((seg.confidence || 0) * 100)}%</span>
+          <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="toggleEditSeg(${seg.id})">${ui.editingSegId === seg.id ? 'Done' : 'Edit'}</button>
+        </div>
       </div>
       ${ui.editingSegId === seg.id
         ? `<textarea style="width:100%;" rows="2" onchange="callIpc('update_transcript_segment',{meeting_id:'${esc(m.id)}',segment_id:${seg.id},text:this.value})">${esc(seg.text)}</textarea>`
@@ -728,19 +763,20 @@ function renderSummaryBody(m, data) {
 }
 
 function renderHomeWorkspace() {
-  const { data, capture } = ui.snapshot;
+  const { data, capture, is_recording, recording_elapsed_seconds, mic_level } = ui.snapshot;
   const activeMeeting = currentMeeting();
+  const micPct = Math.min(100, Math.round((mic_level || 0) * 180));
   return `<div class="page-wrap"><div class="page-inner" id="home-workspace">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;">
       <div>
         <div class="page-title">Home — Live Recording & Notes</div>
-        <div class="page-desc" style="margin-bottom:0;">Start a live notes session, import an audio/video file, or jump into a recent meeting from Meeting Notes.</div>
+        <div class="page-desc" style="margin-bottom:0;">Record real 16 kHz mono WAV from your microphone, import an audio/video file, or open a saved meeting from Meeting Notes.</div>
       </div>
-      <span class="meta-pill ${ui.notesSessionActive ? 'amber' : 'green'}">${ui.notesSessionActive ? 'Notes Session Active' : 'Ready'}</span>
+      <span class="meta-pill ${is_recording ? 'amber' : 'green'}">${is_recording ? 'Recording ' + fmtDur(recording_elapsed_seconds) : 'Ready'}</span>
     </div>
 
     <div class="card" style="margin-top:14px;background:var(--amber-soft);border-color:var(--border);">
-      <div style="font-size:12.5px;color:var(--amber-text);font-weight:600;margin-bottom:4px;">Audio Capture & Model Status</div>
+      <div style="font-size:12.5px;color:var(--amber-text);font-weight:600;margin-bottom:4px;">Audio Capture & Transcription Status</div>
       <div style="font-size:12.5px;color:var(--amber-text);">${esc(capture.status_message)}</div>
     </div>
 
@@ -748,33 +784,38 @@ function renderHomeWorkspace() {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         <div>
           <div class="card-title" style="margin-bottom:2px;">Recording Controls</div>
-          <div style="font-size:12px;color:var(--fg-muted);">Shortcut: ${esc(data.recordings.custom_shortcut)} • Engine: ${esc(data.transcription.provider)} (${esc(data.transcription.model)})</div>
+          <div style="font-size:12px;color:var(--fg-muted);">Shortcut: ${esc(data.recordings.custom_shortcut)} (${esc(ui.snapshot.shortcut_status)})</div>
         </div>
         <div class="toolbar-group">
-          <button class="btn btn-record btn-sm" id="home-btn-record" onclick="toggleRecordingFlow()">${ui.notesSessionActive ? 'Stop Session' : 'Start Recording'}</button>
+          <div class="vu-wrap" id="home-vu-meter">
+            <span>Mic</span>
+            <div class="vu-track"><div class="vu-fill ${micPct > 80 ? 'hot' : ''}" id="vu-mic-bar" style="width:${micPct}%"></div></div>
+            <span class="mono">${micPct}%</span>
+          </div>
+          <button class="btn btn-record btn-sm" id="home-btn-record" onclick="toggleRecordingFlow()">${is_recording ? 'Stop Recording' : 'Start Recording'}</button>
           <button class="btn btn-import btn-sm" onclick="callIpc('import_audio_file',{})">Import Audio</button>
           <button class="btn btn-outline btn-sm" onclick="openSettingsTab('recordings')">Audio Settings</button>
         </div>
       </div>
 
-      ${activeMeeting && ui.notesSessionActive ? `
+      ${activeMeeting && is_recording ? `
         <div style="border-top:1px solid var(--border-soft);padding-top:12px;">
-          <div style="font-size:12.5px;font-weight:600;margin-bottom:8px;">Live Notes — ${esc(activeMeeting.title)}</div>
+          <div style="font-size:12.5px;font-weight:600;margin-bottom:8px;">Live Recording — ${esc(activeMeeting.title)} (${fmtDur(recording_elapsed_seconds)})</div>
           <div id="home-live-turns" style="max-height:220px;overflow-y:auto;margin-bottom:10px;">${renderTranscriptList(activeMeeting)}</div>
           <div style="display:flex;gap:8px;">
-            <input id="home-seg-input" class="input" style="flex:1;" placeholder="Type a live meeting note (custom words applied automatically)..." />
+            <input id="home-seg-input" class="input" style="flex:1;" placeholder="Add a live timestamped note while recording..." />
             <button class="btn btn-primary btn-sm" onclick="submitHomeSegment('${esc(activeMeeting.id)}')">Add Note</button>
           </div>
         </div>` : `
         <div style="border-top:1px solid var(--border-soft);padding-top:12px;font-size:12.5px;color:var(--fg-muted);">
-          Click <strong>Start Recording</strong> to open a live notes-only session, or select any saved meeting under <strong>Meeting Notes</strong> in the sidebar.
+          Click <strong>Start Recording</strong> to capture real 16 kHz WAV audio from your microphone, or select any saved meeting under <strong>Meeting Notes</strong>.
         </div>`}
     </div>
 
     ${data.meetings.length === 0 ? `
       <div class="card" id="home-empty-state" style="text-align:center;padding:34px 20px;">
         <div style="font-size:16px;font-weight:700;margin-bottom:6px;">No meetings recorded yet</div>
-        <div style="font-size:13px;color:var(--fg-muted);margin-bottom:16px;">Start your first notes session or import an existing WAV, MP3, M4A, or MP4 file to inspect metadata and generate structured summaries.</div>
+        <div style="font-size:13px;color:var(--fg-muted);margin-bottom:16px;">Record from your microphone or import an existing WAV, MP3, M4A, FLAC, or MP4 file for real playback, energy segmentation, and transcription.</div>
         <div style="display:flex;justify-content:center;gap:8px;">
           <button class="btn btn-record btn-sm" onclick="toggleRecordingFlow()">Start Recording</button>
           <button class="btn btn-import btn-sm" onclick="callIpc('import_audio_file',{})">Import Audio</button>
@@ -820,17 +861,38 @@ function renderMeetingWorkspace() {
         <select id="meeting-template-select" style="max-width:185px;padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',template_id:this.value})">
           ${data.templates.map(t => `<option value="${esc(t.id)}" ${t.id === data.selected_template_id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
         </select>
-        <button class="btn btn-primary btn-sm" id="btn-regenerate-summary" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}'})">Re-generate Summary</button>
+        <button class="btn btn-primary btn-sm" id="btn-regenerate-summary" onclick="generateWithCustomPrompt('${esc(m.id)}')">Re-generate Summary</button>
         <select style="padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',language:this.value})">
           ${SUMMARY_LANGUAGES.map(l => `<option value="${l}" ${l === data.summary.summary_language ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
       </div>
       <div class="toolbar-group">
+        <button class="btn btn-outline btn-sm" id="btn-toggle-custom-prompt" onclick="ui.showCustomPrompt=!ui.showCustomPrompt;renderMain()">Custom Prompt</button>
         <button class="btn btn-outline btn-sm" onclick="ui.editSummaryRaw=!ui.editSummaryRaw;renderMain()">${ui.editSummaryRaw ? 'Preview' : 'Edit MD'}</button>
         <button class="btn btn-outline btn-sm" id="btn-export-md" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'md'})">Export MD</button>
         <button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'json'})">JSON</button>
         <button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'txt'})">TXT</button>
       </div>
+    </div>
+    <div style="padding:8px 20px;border-bottom:1px solid var(--border-soft);background:var(--bg-subtle);display:${ui.showCustomPrompt || !isSimple ? 'flex' : 'none'};gap:8px;align-items:center;">
+      <input id="meeting-custom-prompt" class="input" style="flex:1;font-size:12px;" placeholder="Custom prompt instructions passed into summary generation..." value="${esc(data.summary.custom_prompt)}" onchange="callIpc('update_summary_config',{custom_prompt:this.value})" />
+    </div>`;
+
+  const playPct = Math.min(100, Math.round((ui.playbackLevel || 0) * 180));
+  const audioPlayerBar = `
+    <div class="audio-bar" id="meeting-audio-player">
+      <button class="btn btn-outline btn-sm" id="audio-play-btn" onclick="toggleAudioPlay()" ${m.audio_url ? '' : 'disabled'}>${ui.audioPlaying ? 'Pause' : 'Play'}</button>
+      <span class="mono" id="audio-cur-time">${fmtDur(ui.audioCurrentTime)}</span>
+      <input id="audio-seek-slider" type="range" min="0" max="${Math.max(1, Math.floor(m.duration_seconds || 0))}" value="${Math.floor(ui.audioCurrentTime)}" oninput="seekAudioTo(Number(this.value))" ${m.audio_url ? '' : 'disabled'} />
+      <span class="mono" id="audio-dur-time">${fmtDur(m.duration_seconds)}</span>
+      <button class="btn btn-outline btn-sm" id="audio-speed-btn" onclick="cycleAudioSpeed()">${ui.audioSpeed}x</button>
+      <div class="vu-wrap">
+        <span>Level</span>
+        <div class="vu-track"><div class="vu-fill" id="vu-playback-bar" style="width:${playPct}%"></div></div>
+      </div>
+      ${m.audio_url
+        ? `<audio id="real-audio-el" crossorigin="anonymous" src="${esc(m.audio_url)}" preload="metadata" style="display:none;"></audio>`
+        : '<span style="font-size:11px;color:var(--fg-muted);">No audio file attached</span>'}
     </div>`;
 
   const transcriptToolbar = `
@@ -867,16 +929,18 @@ function renderMeetingWorkspace() {
         <span class="meta-pill">${fmtDur(m.duration_seconds)}</span>
         <span class="meta-pill blue">${esc(m.engine_used)} • ${esc(m.model_used)}</span>
         ${m.audio_size_bytes ? `<span class="meta-pill">${fmtBytes(m.audio_size_bytes)}</span>` : ''}
-        ${m.diarized ? '<span class="meta-pill green">Speaker Diarization On</span>' : ''}
+        ${m.audio_sample_rate ? `<span class="meta-pill">${m.audio_sample_rate} Hz • ${m.audio_channels || 1}ch${m.audio_bit_depth ? ' • ' + m.audio_bit_depth + '-bit' : ''}${m.audio_codec ? ' • ' + esc(m.audio_codec) : ''}</span>` : ''}
+        ${m.diarized ? '<span class="meta-pill green">Speaker Diarization Config On</span>' : ''}
         ${m.summary?.is_deterministic_local ? '<span class="meta-pill amber">Deterministic Local Summary</span>' : ''}
       </div>
+      ${m.transcription_note ? `<div style="font-size:11.5px;color:var(--fg-muted);">${esc(m.transcription_note)}</div>` : ''}
     </div>`;
 
   if (isSimple) {
     if (ui.meetingTab === 'summary') {
-      return `${headerHtml}${summaryToolbar}<div class="scroll-body">${renderSummaryBody(m, data)}</div>`;
+      return `${headerHtml}${audioPlayerBar}${summaryToolbar}<div class="scroll-body">${renderSummaryBody(m, data)}</div>`;
     }
-    return `${headerHtml}${transcriptToolbar}<div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>${addNoteBar}`;
+    return `${headerHtml}${audioPlayerBar}${transcriptToolbar}<div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>${addNoteBar}`;
   }
 
   // Full mode: rich side-by-side split view
@@ -884,6 +948,7 @@ function renderMeetingWorkspace() {
     <div class="split-view">
       <section class="pane-left">
         ${transcriptToolbar}
+        ${audioPlayerBar}
         <div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>
         ${addNoteBar}
       </section>
@@ -1279,14 +1344,17 @@ function renderMain() {
     capBanner.classList.add('hidden');
   }
 
-  // Active job banner
+  // Active job banner (with real Cancel and Retry)
   const jobSlot = document.getElementById('job-banner-slot');
   const job = ui.snapshot.active_job;
   if (job) {
-    jobSlot.innerHTML = `<div class="job-banner">
+    jobSlot.innerHTML = `<div class="job-banner" id="active-job-banner">
       <div class="job-row">
         <div><strong>${esc(job.label)}</strong> — <span style="color:var(--fg-muted)">${esc(job.stage)}</span></div>
-        <button class="btn btn-outline btn-sm" onclick="callIpc('cancel_job',{})">${job.completed || job.cancelled ? 'Dismiss' : 'Cancel'}</button>
+        <div class="toolbar-group">
+          ${ui.snapshot.last_import_path ? `<button class="btn btn-outline btn-sm" id="btn-job-retry" onclick="callIpc('import_audio_file',{retry:true})">Retry</button>` : ''}
+          <button class="btn btn-outline btn-sm" onclick="callIpc('cancel_job',{})">${job.completed || job.cancelled ? 'Dismiss' : 'Cancel'}</button>
+        </div>
       </div>
       <div class="progress-track"><div class="progress-fill" style="width:${job.progress}%"></div></div>
     </div>`;
@@ -1303,18 +1371,19 @@ function renderMain() {
   else if (ui.nav === 'templates') { ui.settingsTab = 'summary'; el.innerHTML = renderSettingsView(); }
   else if (ui.nav === 'integrations') el.innerHTML = `<div class="page-wrap"><div class="page-inner"><div class="page-title">Integrations & API</div>${renderIntegrationsContent()}</div></div>`;
 
-  // Floating recording status pill (reference wording: Ready (Cmd+Shift+R) / Record, with truthful notes-only session state)
+  // Floating recording status pill (in-app overlay pill; drives real cpal recording)
   const pillSlot = document.getElementById('floating-pill-slot');
   if (data.recordings.floating_pill_enabled) {
-    const active = ui.notesSessionActive;
+    const active = !!ui.snapshot.is_recording;
     pillSlot.innerHTML = `<div class="floating-pill ${active ? 'recording' : ''}" id="recording-status-pill">
       <span class="pill-dot"></span>
-      <span>${active ? 'Notes Session (No Audio Capture)' : 'Ready (' + esc(data.recordings.custom_shortcut) + ')'}</span>
+      <span>${active ? 'REC ' + fmtDur(ui.snapshot.recording_elapsed_seconds) : 'Ready (' + esc(data.recordings.custom_shortcut) + ')'}</span>
       <button id="pill-record-btn" onclick="toggleRecordingFlow()">${active ? 'Stop' : 'Record'}</button>
     </div>`;
   } else {
     pillSlot.innerHTML = '';
   }
+  wireRealAudioElement();
 }
 
 function renderTranscriptSlot() {
@@ -1380,18 +1449,100 @@ function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; ui.re
 function toggleEditSeg(id) { ui.editingSegId = ui.editingSegId === id ? null : id; renderTranscriptSlot(); }
 function onMeetingSearchInput(val) { ui.meetingSearch = val; renderTranscriptSlot(); }
 function toggleRecordingFlow() {
-  if (ui.notesSessionActive) {
-    ui.notesSessionActive = false;
-    showToast('Ended notes-only session (no audio file was recorded)');
-    renderMain();
-    return;
+  if (ui.snapshot && ui.snapshot.is_recording) {
+    clearInterval(window._micPoll);
+    return callIpc('stop_recording', {});
   }
-  ui.notesSessionActive = true;
-  ui.showCaptureNotice = true;
   ui.nav = 'home';
-  callIpc('create_meeting', {});
+  return callIpc('start_recording', {}).then((resp) => {
+    if (resp && resp.ok) {
+      clearInterval(window._micPoll);
+      window._micPoll = setInterval(() => {
+        if (ui.snapshot && ui.snapshot.is_recording) {
+          callIpc('poll_recording_level', {});
+        } else {
+          clearInterval(window._micPoll);
+        }
+      }, 200);
+    } else {
+      ui.showCaptureNotice = true;
+      renderMain();
+    }
+    return resp;
+  });
 }
-function startMeetingFlow() { toggleRecordingFlow(); }
+function startMeetingFlow() { return toggleRecordingFlow(); }
+
+function generateWithCustomPrompt(mid) {
+  const inp = document.getElementById('meeting-custom-prompt');
+  const cp = inp ? inp.value : (ui.snapshot?.data?.summary?.custom_prompt || '');
+  return callIpc('generate_summary', { meeting_id: mid, custom_prompt: cp });
+}
+
+function promptSidebarRename(id, currentTitle) {
+  const next = typeof window.prompt === 'function' ? window.prompt('Rename meeting:', currentTitle) : null;
+  if (next && next.trim()) {
+    callIpc('rename_meeting', { id, title: next.trim() });
+  }
+}
+
+function wireRealAudioElement() {
+  const el = document.getElementById('real-audio-el');
+  if (!el || el._wired) return;
+  el._wired = true;
+  el.playbackRate = ui.audioSpeed;
+  el.addEventListener('timeupdate', () => {
+    ui.audioCurrentTime = el.currentTime || 0;
+    const cur = document.getElementById('audio-cur-time');
+    const slider = document.getElementById('audio-seek-slider');
+    if (cur) cur.textContent = fmtDur(ui.audioCurrentTime);
+    if (slider) slider.value = String(Math.floor(ui.audioCurrentTime));
+  });
+  el.addEventListener('ended', () => {
+    ui.audioPlaying = false;
+    ui.playbackLevel = 0;
+    const btn = document.getElementById('audio-play-btn');
+    if (btn) btn.textContent = 'Play';
+  });
+}
+
+function toggleAudioPlay() {
+  const el = document.getElementById('real-audio-el');
+  if (!el) return;
+  if (el.paused) {
+    el.playbackRate = ui.audioSpeed;
+    el.play().then(() => {
+      ui.audioPlaying = true;
+      const btn = document.getElementById('audio-play-btn');
+      if (btn) btn.textContent = 'Pause';
+    }).catch((err) => showToast('Playback error: ' + err.message));
+  } else {
+    el.pause();
+    ui.audioPlaying = false;
+    const btn = document.getElementById('audio-play-btn');
+    if (btn) btn.textContent = 'Play';
+  }
+}
+
+function seekAudioTo(sec) {
+  ui.audioCurrentTime = sec;
+  const el = document.getElementById('real-audio-el');
+  if (el && Number.isFinite(sec)) {
+    try { el.currentTime = sec; } catch (_) {}
+  }
+  const cur = document.getElementById('audio-cur-time');
+  const slider = document.getElementById('audio-seek-slider');
+  if (cur) cur.textContent = fmtDur(sec);
+  if (slider) slider.value = String(Math.floor(sec));
+}
+
+function cycleAudioSpeed() {
+  ui.audioSpeed = ui.audioSpeed === 1 ? 1.5 : ui.audioSpeed === 1.5 ? 2 : 1;
+  const el = document.getElementById('real-audio-el');
+  if (el) el.playbackRate = ui.audioSpeed;
+  const btn = document.getElementById('audio-speed-btn');
+  if (btn) btn.textContent = ui.audioSpeed + 'x';
+}
 function submitHomeSegment(mid) {
   const inp = document.getElementById('home-seg-input');
   if (!inp || !inp.value.trim()) return;
@@ -1472,9 +1623,17 @@ document.getElementById('btn-start-recording').addEventListener('click', startMe
 document.getElementById('btn-import-audio').addEventListener('click', () => callIpc('import_audio_file', {}));
 document.getElementById('btn-open-settings').addEventListener('click', () => { ui.nav = 'settings'; renderAll(); });
 document.getElementById('btn-open-about').addEventListener('click', () => { ui.showAbout = true; renderModal(); });
+document.getElementById('btn-collapse-sidebar').addEventListener('click', () => {
+  ui.sidebarCollapsed = !ui.sidebarCollapsed;
+  document.getElementById('sidebar').classList.toggle('collapsed', ui.sidebarCollapsed);
+});
 
-// Bootstrap from Rust IPC
-callIpc('bootstrap', {});
+// Bootstrap from Rust IPC (or preloaded snapshot during display-less headless screenshot)
+if (window.__MEETNOTE_PRELOAD_SNAPSHOT) {
+  window.__meetnoteReceive({ id: 0, ok: true, snapshot: window.__MEETNOTE_PRELOAD_SNAPSHOT });
+} else {
+  callIpc('bootstrap', {});
+}
 </script>
 </body>
 </html>

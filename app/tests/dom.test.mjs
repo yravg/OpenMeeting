@@ -223,10 +223,38 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.equal(meetingObj.segments[0].speaker_name, 'Maya Chen');
     assert.ok(meetingObj.segments[0].text.includes('Parakeet'));
 
-    // 7. Template selection changing summary structure
-    const sumStd = await sandbox.callIpc('generate_summary', { meeting_id: mid, template_id: 'standard_meeting' });
+    // 7. Template selection & custom prompt reaching summary generation
+    const sumStd = await sandbox.callIpc('generate_summary', {
+      meeting_id: mid,
+      template_id: 'standard_meeting',
+      custom_prompt: 'Highlight security and compliance takeaways.',
+    });
     const mdStd = sumStd.snapshot.data.meetings.find(m => m.id === mid).summary.markdown;
     assert.ok(mdStd.includes('## Key Decisions'));
+    assert.ok(mdStd.includes('Highlight security and compliance takeaways.'), 'Custom prompt must reach summary');
+
+    // 7.5 Feature parity UI check: verify restored player, VU meters, confidence, Apply to all, custom prompt, collapsible sidebar
+    await sandbox.selectMeeting(mid);
+    const fullMeetingHtml = document.getElementById('main-content').innerHTML;
+    for (const [idOrText, label] of [
+      ['id="meeting-audio-player"', 'Audio player bar'],
+      ['id="audio-play-btn"', 'Audio play/pause button'],
+      ['id="audio-seek-slider"', 'Audio seek slider'],
+      ['id="audio-speed-btn"', 'Audio speed control'],
+      ['id="vu-playback-bar"', 'Playback VU meter'],
+      ['id="meeting-search-input"', 'Per-meeting line filter'],
+      ['id="meeting-title-input"', 'In-meeting title rename'],
+      ['id="meeting-custom-prompt"', 'Custom prompt field'],
+      ['Apply to all', 'Apply speaker to all segments'],
+      ['Verified', 'Verified speaker badge'],
+      ['data-seg-confidence=', 'Per-segment confidence'],
+      ['Re-transcribe', 'Re-transcribe button'],
+      ['Copy Transcript', 'Copy Transcript button'],
+      ['Copy Summary', 'Copy Summary button'],
+    ]) {
+      assert.ok(fullMeetingHtml.includes(idOrText), `Feature parity regression: missing ${label} (${idOrText})`);
+    }
+    assert.ok(rawHtml.includes('id="btn-collapse-sidebar"'), 'Feature parity regression: missing collapsible sidebar button');
 
     const sumStandup = await sandbox.callIpc('generate_summary', { meeting_id: mid, template_id: 'daily_standup' });
     const mdStandup = sumStandup.snapshot.data.meetings.find(m => m.id === mid).summary.markdown;
@@ -240,14 +268,41 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     const expText = fs.readFileSync(exp.result.path, 'utf8');
     assert.ok(expText.includes('DOM E2E Meeting Renamed'));
 
-    // 9. Real import selection + cancel flow
+    // 9. Real generated PCM WAV import: verify real non-zero duration, playable loopback URL, segments, and cancel flow
     const sampleFile = path.join(dataDir, 'board_call.wav');
-    fs.writeFileSync(sampleFile, Buffer.from('RIFF0000WAVEfmt '));
+    {
+      // Write a real 1.5s 16 kHz mono 16-bit PCM WAV with a 440 Hz tone burst
+      const sr = 16000;
+      const numSamples = Math.floor(sr * 1.5);
+      const dataBytes = numSamples * 2;
+      const buf = Buffer.alloc(44 + dataBytes);
+      buf.write('RIFF', 0);
+      buf.writeUInt32LE(36 + dataBytes, 4);
+      buf.write('WAVEfmt ', 8);
+      buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20);
+      buf.writeUInt16LE(1, 22);
+      buf.writeUInt32LE(sr, 24);
+      buf.writeUInt32LE(sr * 2, 28);
+      buf.writeUInt16LE(2, 32);
+      buf.writeUInt16LE(16, 34);
+      buf.write('data', 36);
+      buf.writeUInt32LE(dataBytes, 40);
+      for (let i = 0; i < numSamples; i++) {
+        const t = i / sr;
+        const amp = (t >= 0.25 && t <= 1.1) ? Math.sin(2 * Math.PI * 440 * t) * 0.45 : 0;
+        buf.writeInt16LE(Math.round(amp * 32767), 44 + i * 2);
+      }
+      fs.writeFileSync(sampleFile, buf);
+    }
     const imp = await sandbox.callIpc('import_audio_file', { path: sampleFile });
     assert.equal(imp.ok, true);
     const impMeeting = imp.snapshot.data.meetings.find(m => m.id === imp.result.meeting_id);
     assert.equal(impMeeting.title, 'board_call');
-    assert.equal(impMeeting.audio_size_bytes, 16);
+    assert.ok(impMeeting.duration_seconds > 1.2, 'Probed duration must be > 1.2s');
+    assert.ok(impMeeting.audio_url && impMeeting.audio_url.startsWith('http://127.0.0.1:'), 'Must have loopback audio URL');
+    assert.ok(impMeeting.segments.length >= 1, 'Real speech-energy segmentation must produce segments');
+    assert.ok(document.getElementById('main-content').innerHTML.includes('<audio id="real-audio-el"'), 'Real <audio> element must render for imported meeting');
 
     const impCancel = await sandbox.callIpc('import_audio_file', { path: sampleFile, simulate_cancel: true });
     assert.equal(impCancel.snapshot.active_job.cancelled, true);

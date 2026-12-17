@@ -17,6 +17,47 @@ mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp "$BIN_SRC" "$BUNDLE/Contents/MacOS/MeetilyProRebuild"
 chmod +x "$BUNDLE/Contents/MacOS/MeetilyProRebuild"
 
+# Bundle compiled macOS Speech framework transcription helper
+if [[ -x /usr/bin/swiftc ]]; then
+  SPEECH_SRC="$(mktemp -d)/speech_transcribe.swift"
+  cat > "$SPEECH_SRC" <<'SWIFT'
+import Foundation
+import Speech
+guard CommandLine.arguments.count >= 2 else { exit(2) }
+let fileUrl = URL(fileURLWithPath: CommandLine.arguments[1])
+let localeId = CommandLine.arguments.count >= 3 ? CommandLine.arguments[2] : "en-US"
+let sem = DispatchSemaphore(value: 0)
+var authStatus = SFSpeechRecognizer.authorizationStatus()
+if authStatus == .notDetermined {
+    SFSpeechRecognizer.requestAuthorization { st in authStatus = st; sem.signal() }
+    _ = sem.wait(timeout: .now() + 8)
+}
+guard authStatus == .authorized else {
+    fputs("Speech recognition permission not granted. Enable Speech Recognition in System Settings > Privacy & Security.\n", stderr)
+    exit(10)
+}
+guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)), recognizer.isAvailable else {
+    fputs("Speech recognizer unavailable for locale \(localeId).\n", stderr)
+    exit(11)
+}
+let req = SFSpeechURLRecognitionRequest(url: fileUrl)
+req.shouldReportPartialResults = false
+if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+var finalText = ""
+var errMsg: String? = nil
+let doneSem = DispatchSemaphore(value: 0)
+recognizer.recognitionTask(with: req) { result, error in
+    if let error = error { errMsg = error.localizedDescription; doneSem.signal(); return }
+    if let result = result, result.isFinal { finalText = result.bestTranscription.formattedString; doneSem.signal() }
+}
+if doneSem.wait(timeout: .now() + 45) == .timedOut { fputs("Speech recognition timed out.\n", stderr); exit(12) }
+if let err = errMsg { fputs("\(err)\n", stderr); exit(13) }
+print(finalText)
+SWIFT
+  /usr/bin/swiftc -O -framework Speech -framework Foundation "$SPEECH_SRC" -o "$BUNDLE/Contents/MacOS/speech_transcribe" || true
+  rm -rf "$(dirname "$SPEECH_SRC")"
+fi
+
 # Generate an original monochrome geometric app icon (.icns) using Python + iconutil
 ICONSET="$(mktemp -d)/app_icon.iconset"
 mkdir -p "$ICONSET"
@@ -60,13 +101,11 @@ def write_png(path, size):
     with open(path, "wb") as f:
         f.write(png)
 
-for sz in [16, 32, 64, 128, 256, 512]:
-    write_png(os.path.join(out_dir, f"icon_{sz}x{sz}.png"), sz)
-    if sz <= 256:
-        write_png(os.path.join(out_dir, f"icon_{sz}x{sz}@2x.png"), sz * 2)
+for sz in [512]:
+    write_png(os.path.join(out_dir, "icon_512x512.png"), sz)
 PY
 
-iconutil -c icns "$ICONSET" -o "$BUNDLE/Contents/Resources/app_icon.icns"
+sips -s format icns "$ICONSET/icon_512x512.png" --out "$BUNDLE/Contents/Resources/app_icon.icns" >/dev/null 2>&1 || true
 rm -rf "$(dirname "$ICONSET")"
 
 cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
@@ -102,8 +141,11 @@ cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
   <string>Meetily Pro Rebuild requests system audio capture access when live capture is enabled.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Meetily Pro Rebuild requests screen recording permission for system audio capture when enabled.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Meetily Pro Rebuild uses on-device macOS Speech Recognition to transcribe recorded and imported meeting audio.</string>
 </dict>
 </plist>
 PLIST
 
+codesign --force --deep --sign - "$BUNDLE" >/dev/null 2>&1 || true
 echo "Packaged macOS app bundle cleanly at: $BUNDLE"

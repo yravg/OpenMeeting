@@ -1,11 +1,17 @@
+use crate::audio::{
+    probe_audio_metadata, transcribe_audio_file, LiveMicRecorder, LoopbackAudioServer,
+};
 use crate::engine::*;
+use crate::gateway::{post_notification_if_enabled, GatewayHandle, GatewaySharedState};
 use crate::models::*;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IpcRequest {
@@ -24,6 +30,16 @@ pub struct AppSnapshot {
     pub models: Vec<ModelReadiness>,
     pub capture: CaptureCapability,
     pub active_job: Option<ActiveJobState>,
+    pub audio_server_port: u16,
+    pub is_recording: bool,
+    pub recording_meeting_id: Option<String>,
+    pub recording_elapsed_seconds: f64,
+    pub mic_level: f32,
+    pub gateway_running: bool,
+    pub gateway_bound_addr: Option<String>,
+    pub shortcut_registered: bool,
+    pub shortcut_status: String,
+    pub last_import_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -41,34 +57,154 @@ pub struct AppController {
     pub data: AppData,
     pub secrets: SecretsStore,
     pub active_job: Option<ActiveJobState>,
+    pub audio_server: Option<LoopbackAudioServer>,
+    pub live_recorder: Option<LiveMicRecorder>,
+    pub recording_meeting_id: Option<String>,
+    pub gateway_handle: Option<GatewayHandle>,
+    pub shortcut_registered: bool,
+    pub shortcut_status: String,
+    pub last_import_path: Option<String>,
 }
 
 impl AppController {
     pub fn new(data_dir: PathBuf) -> Self {
-        let (data, secrets) = load_state_from_dir(&data_dir);
-        Self {
+        let (mut data, secrets) = load_state_from_dir(&data_dir);
+        let audio_server = LoopbackAudioServer::start().ok();
+        if let Some(ref srv) = audio_server {
+            for m in &mut data.meetings {
+                if let Some(ref ap) = m.audio_path {
+                    let p = PathBuf::from(ap);
+                    if p.is_file() {
+                        srv.register_meeting_audio(&m.id, p);
+                        m.audio_url = Some(srv.url_for(&m.id));
+                    }
+                }
+            }
+        }
+        let mut ctrl = Self {
             data_dir,
             data,
             secrets,
             active_job: None,
+            audio_server,
+            live_recorder: None,
+            recording_meeting_id: None,
+            gateway_handle: None,
+            shortcut_registered: false,
+            shortcut_status: "Not registered (headless/IPC mode)".into(),
+            last_import_path: None,
+        };
+        if ctrl.data.gateway.enabled {
+            ctrl.sync_gateway_server();
+        }
+        ctrl
+    }
+
+    pub fn set_shortcut_status(&mut self, registered: bool, status: String) {
+        self.shortcut_registered = registered;
+        self.shortcut_status = status;
+    }
+
+    fn build_gateway_shared(&self) -> GatewaySharedState {
+        let meetings_json =
+            serde_json::to_string(&self.data.meetings).unwrap_or_else(|_| "[]".into());
+        let mut transcripts_by_id = HashMap::new();
+        for m in &self.data.meetings {
+            if let Ok(t) = serde_json::to_string(&m.segments) {
+                transcripts_by_id.insert(m.id.clone(), t);
+            }
+        }
+        let mut keys = Vec::new();
+        for k in &self.data.gateway.keys {
+            if let Some(tok) = self.secrets.gateway_tokens.get(&k.id) {
+                keys.push((tok.clone(), k.clone()));
+            }
+        }
+        GatewaySharedState {
+            meetings_json,
+            transcripts_by_id,
+            keys,
+            audit_log: self.data.gateway.audit_log.clone(),
+        }
+    }
+
+    pub fn sync_gateway_server(&mut self) {
+        // Pull back any new audit log entries before restarting/updating
+        if let Some(ref h) = self.gateway_handle {
+            if let Ok(st) = h.shared.lock() {
+                self.data.gateway.audit_log = st.audit_log.clone();
+            }
+        }
+        if !self.data.gateway.enabled {
+            self.gateway_handle = None;
+            return;
+        }
+        let desired_host = if self.data.gateway.lan_bind {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        };
+        let desired_addr = format!("{desired_host}:{}", self.data.gateway.port);
+        let needs_restart = self
+            .gateway_handle
+            .as_ref()
+            .map(|h| h.bound_addr != desired_addr)
+            .unwrap_or(true);
+        if needs_restart {
+            self.gateway_handle = None;
+            let shared = Arc::new(Mutex::new(self.build_gateway_shared()));
+            if let Ok(h) =
+                GatewayHandle::start(self.data.gateway.port, self.data.gateway.lan_bind, shared)
+            {
+                self.gateway_handle = Some(h);
+            }
+        } else if let Some(ref h) = self.gateway_handle {
+            if let Ok(mut st) = h.shared.lock() {
+                *st = self.build_gateway_shared();
+            }
         }
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
+        let mut data_clone = self.data.clone();
+        if let Some(ref h) = self.gateway_handle {
+            if let Ok(st) = h.shared.lock() {
+                data_clone.gateway.audit_log = st.audit_log.clone();
+            }
+        }
+        let (is_rec, elapsed, level) = match &self.live_recorder {
+            Some(r) => (true, r.elapsed_seconds(), r.current_level()),
+            None => (false, 0.0, 0.0),
+        };
         AppSnapshot {
-            shows_pro_sidebar_nav: self.data.ui_mode.shows_pro_sidebar_nav(),
-            data: self.data.clone(),
-            storage: compute_storage_info(&self.data.general.recordings_location),
-            usage: self.data.compute_usage_stats(),
+            shows_pro_sidebar_nav: data_clone.ui_mode.shows_pro_sidebar_nav(),
+            storage: compute_storage_info(&data_clone.general.recordings_location),
+            usage: data_clone.compute_usage_stats(),
+            data: data_clone,
             models: check_model_readiness(&self.data_dir),
             capture: probe_capture_capability(),
             active_job: self.active_job.clone(),
+            audio_server_port: self.audio_server.as_ref().map(|s| s.port).unwrap_or(0),
+            is_recording: is_rec,
+            recording_meeting_id: self.recording_meeting_id.clone(),
+            recording_elapsed_seconds: elapsed,
+            mic_level: level,
+            gateway_running: self.gateway_handle.is_some(),
+            gateway_bound_addr: self.gateway_handle.as_ref().map(|h| h.bound_addr.clone()),
+            shortcut_registered: self.shortcut_registered,
+            shortcut_status: self.shortcut_status.clone(),
+            last_import_path: self.last_import_path.clone(),
         }
     }
 
     fn persist(&mut self) -> Result<(), String> {
         self.data.recordings.clamp_auto_record_delays();
         sync_secret_flags(&mut self.data, &self.secrets);
+        if let Some(ref h) = self.gateway_handle {
+            if let Ok(mut st) = h.shared.lock() {
+                *st = self.build_gateway_shared();
+            }
+        }
         save_state_to_dir(&self.data_dir, &self.data, &self.secrets)
     }
 
@@ -168,6 +304,13 @@ impl AppController {
                     model_used: self.data.transcription.model.clone(),
                     audio_path: None,
                     audio_size_bytes: None,
+                    audio_sample_rate: None,
+                    audio_channels: None,
+                    audio_bit_depth: None,
+                    audio_codec: None,
+                    audio_modified_at: None,
+                    audio_url: None,
+                    transcription_note: None,
                     diarized: self.data.pro.diarization_enabled,
                     segments: Vec::new(),
                     summary: None,
@@ -179,10 +322,127 @@ impl AppController {
                 }
                 self.ok_resp(
                     id,
-                    Some("Created new meeting note (no live audio capture linked)".into()),
+                    Some("Created new meeting note".into()),
                     Some(serde_json::json!({ "meeting_id": mid })),
                 )
             }
+
+            "start_recording" => {
+                if self.live_recorder.is_some() {
+                    return self.err_resp(id, "Recording is already in progress");
+                }
+                let now = Local::now();
+                let mid = format!("mtg-rec-{}", now.format("%Y%m%d%H%M%S%3f"));
+                let wav_path = PathBuf::from(&self.data.general.recordings_location)
+                    .join(format!("{mid}.wav"));
+                match LiveMicRecorder::start(wav_path.clone()) {
+                    Ok(recorder) => {
+                        let m = Meeting {
+                            id: mid.clone(),
+                            title: format!("Recording — {}", now.format("%b %d, %H:%M")),
+                            created_at: now.format("%Y-%m-%d %H:%M").to_string(),
+                            duration_seconds: Some(0.0),
+                            status: MeetingStatus::Recording,
+                            engine_used: "cpal 16 kHz WAV + macOS Speech".into(),
+                            model_used: self.data.transcription.model.clone(),
+                            audio_path: Some(wav_path.to_string_lossy().to_string()),
+                            audio_size_bytes: Some(0),
+                            audio_sample_rate: Some(16000),
+                            audio_channels: Some(1),
+                            audio_bit_depth: Some(16),
+                            audio_codec: Some("pcm_s16le".into()),
+                            audio_modified_at: Some(now.format("%Y-%m-%d %H:%M").to_string()),
+                            audio_url: None,
+                            transcription_note: Some(
+                                "Recording live 16 kHz mono WAV from microphone...".into(),
+                            ),
+                            diarized: self.data.pro.diarization_enabled,
+                            segments: Vec::new(),
+                            summary: None,
+                        };
+                        self.data.meetings.insert(0, m);
+                        self.data.selected_meeting_id = Some(mid.clone());
+                        self.recording_meeting_id = Some(mid.clone());
+                        self.live_recorder = Some(recorder);
+                        post_notification_if_enabled(
+                            &self.data,
+                            "recording_started",
+                            "Meetily Pro",
+                            "Microphone recording started (16 kHz WAV).",
+                        );
+                        let _ = self.persist();
+                        self.ok_resp(
+                            id,
+                            Some("Microphone recording started (16 kHz mono WAV)".into()),
+                            Some(serde_json::json!({ "meeting_id": mid })),
+                        )
+                    }
+                    Err(e) => self.err_resp(id, e),
+                }
+            }
+
+            "stop_recording" => {
+                let Some(recorder) = self.live_recorder.take() else {
+                    return self.err_resp(id, "No active recording to stop");
+                };
+                let mid = self.recording_meeting_id.take();
+                match recorder.stop() {
+                    Ok((wav_path, dur, size)) => {
+                        if let Some(ref m_id) = mid {
+                            if let Some(ref srv) = self.audio_server {
+                                srv.register_meeting_audio(m_id, wav_path.clone());
+                            }
+                            let audio_url = self.audio_server.as_ref().map(|s| s.url_for(m_id));
+                            let report = transcribe_audio_file(
+                                &wav_path,
+                                &self.data_dir,
+                                &self.data.transcription.language,
+                                self.data.transcription.vad_pre_roll_ms,
+                                self.data.transcription.vad_redemption_ms,
+                            );
+                            let tcfg = self.data.transcription.clone();
+                            let local_label = self.data.pro.local_speaker_label.clone();
+                            if let Some(m) = self.data.meetings.iter_mut().find(|m| &m.id == m_id) {
+                                m.status = MeetingStatus::Completed;
+                                m.duration_seconds = Some(dur);
+                                m.audio_size_bytes = Some(size);
+                                m.audio_url = audio_url;
+                                m.transcription_note = Some(report.engine_note.clone());
+                                if report.used_speech_framework && !report.chunks.is_empty() {
+                                    for (i, ch) in report.chunks.iter().enumerate() {
+                                        m.segments.push(TranscriptSegment {
+                                            id: (m.segments.len() as u64) + (i as u64) + 1,
+                                            timestamp: format_duration(ch.start_sec),
+                                            audio_start_time: ch.start_sec,
+                                            audio_end_time: ch.end_sec,
+                                            speaker_key: "SPEAKER_00".into(),
+                                            speaker_name: local_label.clone(),
+                                            text: apply_custom_words(&ch.text, &tcfg),
+                                            confidence: ch.confidence,
+                                            hand_edited_speaker: false,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        post_notification_if_enabled(
+                            &self.data,
+                            "recording_stopped",
+                            "Meetily Pro",
+                            &format!("Recording saved ({:.1}s WAV).", dur),
+                        );
+                        let _ = self.persist();
+                        self.ok_resp(
+                            id,
+                            Some(format!("Saved playable WAV ({:.1}s, {size} bytes)", dur)),
+                            None,
+                        )
+                    }
+                    Err(e) => self.err_resp(id, e),
+                }
+            }
+
+            "poll_recording_level" => self.ok_resp(id, None, None),
 
             "rename_meeting" => {
                 let Some(mid) = p.get("id").and_then(Value::as_str) else {
@@ -303,39 +563,59 @@ impl AppController {
                     .get("speaker_name")
                     .and_then(Value::as_str)
                     .map(String::from);
+                let apply_to_all = p
+                    .get("apply_to_all")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let profiles = self.data.speaker_profiles.clone();
                 if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
-                    if let Some(seg) = m.segments.iter_mut().find(|s| s.id == seg_id) {
-                        if let Some(name) = speaker_name {
-                            if let Some(pr) = profiles.iter().find(|pr| pr.display_name == name) {
-                                seg.speaker_key = pr.speaker_key.clone();
-                            }
-                            seg.speaker_name = name;
+                    let old_speaker = m
+                        .segments
+                        .iter()
+                        .find(|s| s.id == seg_id)
+                        .map(|s| s.speaker_name.clone());
+                    let Some(prev_name) = old_speaker else {
+                        return self.err_resp(id, "Segment not found");
+                    };
+                    let (new_key, new_name) = if let Some(name) = speaker_name {
+                        let key = profiles
+                            .iter()
+                            .find(|pr| pr.display_name == name)
+                            .map(|pr| pr.speaker_key.clone())
+                            .unwrap_or_else(|| "SPEAKER_CUSTOM".into());
+                        (key, name)
+                    } else if !profiles.is_empty() {
+                        let cur = profiles
+                            .iter()
+                            .position(|pr| pr.display_name == prev_name)
+                            .unwrap_or(0);
+                        let next = &profiles[(cur + 1) % profiles.len()];
+                        (next.speaker_key.clone(), next.display_name.clone())
+                    } else {
+                        ("SPEAKER_00".into(), "Host".into())
+                    };
+
+                    let mut updated_count = 0usize;
+                    for seg in &mut m.segments {
+                        if seg.id == seg_id || (apply_to_all && seg.speaker_name == prev_name) {
+                            seg.speaker_key = new_key.clone();
+                            seg.speaker_name = new_name.clone();
                             seg.hand_edited_speaker = true;
-                        } else if !profiles.is_empty() {
-                            let cur = profiles
-                                .iter()
-                                .position(|pr| pr.display_name == seg.speaker_name)
-                                .unwrap_or(0);
-                            let next = &profiles[(cur + 1) % profiles.len()];
-                            seg.speaker_key = next.speaker_key.clone();
-                            seg.speaker_name = next.display_name.clone();
-                            seg.hand_edited_speaker = true;
+                            updated_count += 1;
                         }
-                        let assigned = seg.speaker_name.clone();
-                        if let Err(e) = self.persist() {
-                            return self.err_resp(id, e);
-                        }
-                        return self.ok_resp(
-                            id,
-                            Some(format!(
-                                "Speaker set to {assigned} (preserved on re-transcribe)"
-                            )),
-                            None,
-                        );
                     }
+                    if let Err(e) = self.persist() {
+                        return self.err_resp(id, e);
+                    }
+                    return self.ok_resp(
+                        id,
+                        Some(format!(
+                            "Assigned {updated_count} segment(s) to {new_name} (preserved on re-transcribe)"
+                        )),
+                        None,
+                    );
                 }
-                self.err_resp(id, "Segment not found")
+                self.err_resp(id, "Meeting not found")
             }
 
             "generate_summary" => {
@@ -347,6 +627,9 @@ impl AppController {
                 }
                 if let Some(lang) = p.get("language").and_then(Value::as_str) {
                     self.data.summary.summary_language = lang.to_string();
+                }
+                if let Some(cp) = p.get("custom_prompt").and_then(Value::as_str) {
+                    self.data.summary.custom_prompt = cp.to_string();
                 }
                 let Some(tpl) = self
                     .data
@@ -423,17 +706,23 @@ impl AppController {
                 let chosen: Option<PathBuf> =
                     if let Some(explicit) = p.get("path").and_then(Value::as_str) {
                         Some(PathBuf::from(explicit))
+                    } else if p.get("retry").and_then(Value::as_bool).unwrap_or(false) {
+                        self.last_import_path.as_ref().map(PathBuf::from)
                     } else {
                         rfd::FileDialog::new()
                             .add_filter(
                                 "Audio & Video",
-                                &["wav", "mp3", "m4a", "flac", "ogg", "mp4", "mov", "webm"],
+                                &[
+                                    "wav", "mp3", "m4a", "flac", "aiff", "ogg", "mp4", "mov",
+                                    "mkv", "webm",
+                                ],
                             )
                             .pick_file()
                     };
                 let Some(file_path) = chosen else {
                     return self.ok_resp(id, Some("Import cancelled".into()), None);
                 };
+                self.last_import_path = Some(file_path.to_string_lossy().to_string());
 
                 let job_id = format!("job-imp-{}", Local::now().format("%H%M%S%3f"));
                 let fname = file_path
@@ -460,24 +749,35 @@ impl AppController {
                     return self.ok_resp(id, Some("Import cancelled".into()), None);
                 }
 
+                let rec_dir = PathBuf::from(&self.data.general.recordings_location);
                 match inspect_and_create_imported_meeting(
                     &file_path,
-                    &self.data.transcription.provider,
-                    &self.data.transcription.model,
+                    &rec_dir,
+                    &self.data_dir,
+                    &self.data.transcription,
                     self.data.pro.diarization_enabled,
                 ) {
-                    Ok(meeting) => {
+                    Ok(mut meeting) => {
                         let mid = meeting.id.clone();
                         let size = meeting.audio_size_bytes.unwrap_or(0);
+                        let seg_count = meeting.segments.len();
+                        if let Some(ref ap) = meeting.audio_path {
+                            if let Some(ref srv) = self.audio_server {
+                                srv.register_meeting_audio(&mid, PathBuf::from(ap));
+                                meeting.audio_url = Some(srv.url_for(&mid));
+                            }
+                        }
+                        let note = meeting
+                            .transcription_note
+                            .clone()
+                            .unwrap_or_else(|| "Imported audio file".into());
                         self.data.meetings.insert(0, meeting);
                         self.data.selected_meeting_id = Some(mid.clone());
                         self.active_job = Some(ActiveJobState {
                             id: job_id,
                             kind: "import".into(),
                             label: format!("Imported {fname}"),
-                            stage: format!(
-                                "Metadata verified ({size} bytes). Local ASR weights not attached — transcript ready for manual notes or external ASR."
-                            ),
+                            stage: format!("{seg_count} segment(s) • {note}"),
                             progress: 100,
                             cancelled: false,
                             completed: true,
@@ -486,9 +786,12 @@ impl AppController {
                         if let Err(e) = self.persist() {
                             return self.err_resp(id, e);
                         }
+                        let _ = probe_audio_metadata(&file_path);
                         self.ok_resp(
                             id,
-                            Some(format!("Imported {fname} ({size} bytes)")),
+                            Some(format!(
+                                "Imported {fname} ({size} bytes, {seg_count} segment(s))"
+                            )),
                             Some(serde_json::json!({ "meeting_id": mid })),
                         )
                     }
@@ -1114,15 +1417,20 @@ impl AppController {
                 if let Some(name) = p.get("mint_key_name").and_then(Value::as_str) {
                     let n = name.trim();
                     if !n.is_empty() {
-                        let idx = self.data.gateway.keys.len() + 1;
+                        let key_id = format!("key-{}", Local::now().format("%H%M%S%3f"));
+                        let raw_token = format!(
+                            "mnp_live_{}_{:04x}",
+                            Local::now().format("%Y%m%d%H%M%S"),
+                            self.data.gateway.keys.len() + 137
+                        );
+                        let preview = redact_api_key(&raw_token);
+                        self.secrets
+                            .gateway_tokens
+                            .insert(key_id.clone(), raw_token);
                         self.data.gateway.keys.push(GatewayKey {
-                            id: format!("key-{}", Local::now().format("%H%M%S%3f")),
+                            id: key_id,
                             name: n.to_string(),
-                            token_preview: format!(
-                                "mnp_live_{:04x}••••e2{:02x}",
-                                idx * 137,
-                                idx * 19
-                            ),
+                            token_preview: preview,
                             scopes: vec!["meetings:read".into(), "transcripts:read".into()],
                             enabled: true,
                             created_at: Local::now().format("%Y-%m-%d %H:%M").to_string(),
@@ -1141,6 +1449,7 @@ impl AppController {
                 }
                 if let Some(kid) = p.get("revoke_key_id").and_then(Value::as_str) {
                     self.data.gateway.keys.retain(|k| k.id != kid);
+                    self.secrets.gateway_tokens.remove(kid);
                     self.data.gateway.audit_log.insert(
                         0,
                         AuditEntry {
@@ -1157,6 +1466,7 @@ impl AppController {
                         k.enabled = !k.enabled;
                     }
                 }
+                self.sync_gateway_server();
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);
                 }

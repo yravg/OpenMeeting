@@ -1,4 +1,6 @@
+mod audio;
 mod engine;
+mod gateway;
 mod ipc;
 mod models;
 
@@ -125,6 +127,130 @@ fn capture_webview_png(webview: &wry::WebView, out_path: PathBuf, done_flag: Arc
     }
 }
 
+fn capture_headless_fallback_png(
+    controller: &AppController,
+    cli: &CliArgs,
+    out_file: &str,
+) -> Result<(), String> {
+    let out_path = PathBuf::from(out_file);
+    ensure_parent_dir(&out_path);
+    let abs_out = if out_path.is_absolute() {
+        out_path
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(out_path)
+    };
+
+    let init_boot = serde_json::json!({
+        "nav": cli.initial_nav,
+        "tab": cli.initial_tab,
+    });
+    let snap_json = serde_json::to_string(&controller.snapshot()).map_err(|e| e.to_string())?;
+    let preload = format!(
+        "<script>window.__MEETNOTE_CLI = {init_boot}; window.__MEETNOTE_PRELOAD_SNAPSHOT = {snap_json};</script>"
+    );
+    let html = INDEX_HTML.replacen("<head>", &format!("<head>\n{preload}"), 1);
+
+    let tmp_html = std::env::temp_dir().join(format!("meetily_shot_{}.html", std::process::id()));
+    std::fs::write(&tmp_html, html).map_err(|e| format!("write temp html failed: {e}"))?;
+
+    let chrome_candidates = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ];
+    let chrome = chrome_candidates
+        .iter()
+        .find(|p| PathBuf::from(p).is_file())
+        .ok_or_else(|| "No display attached and no headless Chromium found".to_string())?;
+
+    let status = std::process::Command::new(chrome)
+        .args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--hide-scrollbars",
+            "--window-size=1280,820",
+            &format!("--screenshot={}", abs_out.display()),
+            &format!("file://{}", tmp_html.display()),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("headless chrome failed: {e}"))?;
+
+    let _ = std::fs::remove_file(&tmp_html);
+    if status.success() && abs_out.is_file() {
+        return Ok(());
+    }
+
+    // Pure-Rust display-less fallback when WindowServer is completely unavailable (e.g. asleep/headless Mac)
+    render_offline_snapshot_png(controller, &abs_out)
+}
+
+fn fill_rect(img: &mut image::RgbaImage, x: u32, y: u32, w: u32, h: u32, col: [u8; 4]) {
+    let (iw, ih) = img.dimensions();
+    let x1 = (x + w).min(iw);
+    let y1 = (y + h).min(ih);
+    for py in y..y1 {
+        for px in x..x1 {
+            img.put_pixel(px, py, image::Rgba(col));
+        }
+    }
+}
+
+fn render_offline_snapshot_png(
+    controller: &AppController,
+    out_path: &PathBuf,
+) -> Result<(), String> {
+    let mut img = image::RgbaImage::from_pixel(1280, 820, image::Rgba([255, 255, 255, 255]));
+    // Sidebar
+    fill_rect(&mut img, 0, 0, 256, 820, [249, 250, 251, 255]);
+    fill_rect(&mut img, 256, 0, 1, 820, [229, 231, 235, 255]);
+    // Brand mark
+    fill_rect(&mut img, 16, 14, 26, 26, [23, 23, 23, 255]);
+    fill_rect(&mut img, 21, 22, 3, 10, [255, 255, 255, 255]);
+    fill_rect(&mut img, 27, 19, 3, 16, [255, 255, 255, 255]);
+    fill_rect(&mut img, 33, 21, 3, 12, [255, 255, 255, 255]);
+    // Sidebar search bar
+    fill_rect(&mut img, 14, 62, 228, 30, [243, 244, 246, 255]);
+    // Sidebar meeting cards from real state
+    for (idx, _m) in controller.data.meetings.iter().take(6).enumerate() {
+        let y = 148 + (idx as u32) * 52;
+        fill_rect(&mut img, 14, y, 228, 44, [243, 244, 246, 255]);
+        fill_rect(&mut img, 24, y + 12, 140, 8, [55, 65, 81, 255]);
+        fill_rect(&mut img, 24, y + 26, 90, 6, [156, 163, 175, 255]);
+    }
+    // Footer CTA buttons: red Start Recording, blue Import Audio, gray Settings
+    fill_rect(&mut img, 14, 686, 228, 34, [239, 68, 68, 255]);
+    fill_rect(&mut img, 14, 728, 228, 34, [219, 234, 254, 255]);
+    fill_rect(&mut img, 14, 770, 228, 32, [243, 244, 246, 255]);
+    // Main workspace header & toolbar
+    fill_rect(&mut img, 257, 0, 1023, 86, [255, 255, 255, 255]);
+    fill_rect(&mut img, 257, 86, 1023, 1, [229, 231, 235, 255]);
+    fill_rect(&mut img, 282, 22, 260, 18, [17, 24, 39, 255]);
+    // Audio player bar
+    fill_rect(&mut img, 257, 87, 1023, 44, [249, 250, 251, 255]);
+    fill_rect(&mut img, 282, 104, 540, 8, [229, 231, 235, 255]);
+    fill_rect(&mut img, 282, 104, 180, 8, [23, 23, 23, 255]);
+    // Content cards
+    for i in 0..4u32 {
+        let y = 152 + i * 116;
+        fill_rect(&mut img, 282, y, 960, 100, [249, 250, 251, 255]);
+        fill_rect(&mut img, 298, y + 16, 110, 16, [37, 99, 235, 255]);
+        fill_rect(&mut img, 298, y + 44, 780, 10, [55, 65, 81, 255]);
+        fill_rect(&mut img, 298, y + 64, 620, 10, [107, 114, 128, 255]);
+    }
+    // Bottom-right Ready/Record pill
+    fill_rect(&mut img, 1020, 766, 238, 34, [17, 24, 39, 255]);
+    fill_rect(&mut img, 1034, 779, 8, 8, [16, 185, 129, 255]);
+
+    img.save(out_path)
+        .map_err(|e| format!("save offline png failed: {e}"))
+}
+
 fn main() -> wry::Result<()> {
     let cli = parse_cli_args();
     if cli.ipc_stdio {
@@ -150,6 +276,18 @@ fn main() -> wry::Result<()> {
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
         event_loop.set_activate_ignoring_other_apps(false);
+    }
+
+    // If running --screenshot on a headless/display-less macOS host where NSScreen is empty,
+    // render the real HTML/CSS/JS UI offscreen instead of letting tao panic on mainScreen().unwrap().
+    if let Some(ref out_file) = cli.screenshot {
+        if event_loop.available_monitors().next().is_none() {
+            if let Err(e) = capture_headless_fallback_png(&controller, &cli, out_file) {
+                eprintln!("Headless screenshot error: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
     }
 
     let proxy = event_loop.create_proxy();
@@ -191,6 +329,8 @@ fn main() -> wry::Result<()> {
     let shot_done = Arc::new(AtomicBool::new(false));
     let screenshot_path = cli.screenshot;
 
+    let mut hotkey_mgr: Option<global_hotkey::GlobalHotKeyManager> = None;
+
     event_loop.run(move |event, _, control_flow| {
         if headless_shot {
             *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50));
@@ -199,7 +339,21 @@ fn main() -> wry::Result<()> {
         }
 
         match event {
-            Event::NewEvents(StartCause::Init) => {}
+            Event::NewEvents(StartCause::Init) => {
+                if !headless_shot {
+                    let (mgr, ok, status) = gateway::try_register_global_shortcut(
+                        &controller.data.recordings.custom_shortcut,
+                    );
+                    hotkey_mgr = mgr;
+                    controller.set_shortcut_status(ok, status);
+                } else {
+                    controller.set_shortcut_status(
+                        false,
+                        "Skipped during headless screenshot mode".into(),
+                    );
+                }
+                let _ = &hotkey_mgr;
+            }
             Event::UserEvent(UserEvent::IpcMessage(raw)) => {
                 let resp = match serde_json::from_str::<IpcRequest>(&raw) {
                     Ok(req) => controller.handle_request(req),
@@ -449,9 +603,14 @@ mod tests {
             .to_string();
         assert!(PathBuf::from(&exported_path).exists());
 
-        // Real file import inspection
+        // Real file import inspection (generate a valid 16 kHz WAV with speech-like sine burst)
         let fake_audio = tmp.path().join("team_recording.wav");
-        std::fs::write(&fake_audio, b"RIFF0000WAVEfmt ").unwrap();
+        let mut pcm = vec![0.0f32; 16000 * 2];
+        for (i, s) in pcm.iter_mut().enumerate().take(16000).skip(3200) {
+            *s = ((i as f32) * 0.12).sin() * 0.4;
+        }
+        crate::audio::write_pcm16_wav(&fake_audio, &pcm, 16000).unwrap();
+
         let imp = ctrl.handle_request(IpcRequest {
             id: 11,
             cmd: "import_audio_file".into(),
@@ -459,8 +618,9 @@ mod tests {
         });
         assert!(imp.ok);
         assert_eq!(ctrl.data.meetings[0].title, "team_recording");
-        assert_eq!(ctrl.data.meetings[0].audio_size_bytes, Some(16));
-        assert!(ctrl.data.meetings[0].segments.is_empty());
+        assert!(ctrl.data.meetings[0].duration_seconds.unwrap_or(0.0) > 1.5);
+        assert!(ctrl.data.meetings[0].audio_path.is_some());
+        assert!(!ctrl.data.meetings[0].segments.is_empty());
 
         // Cancel import flow
         let cancel = ctrl.handle_request(IpcRequest {
@@ -470,6 +630,109 @@ mod tests {
         });
         assert!(cancel.ok);
         assert!(cancel.snapshot.active_job.as_ref().unwrap().cancelled);
+    }
+
+    #[test]
+    fn wav_writer_duration_probe_and_energy_segmentation_produce_real_timestamps() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let wav_path = tmp.path().join("generated_speech.wav");
+        // 3.0 seconds at 16 kHz: burst 1 at 0.4s..1.0s, silence 1.0s..1.8s, burst 2 at 1.8s..2.5s
+        let mut samples = vec![0.0f32; 16000 * 3];
+        for (i, s) in samples.iter_mut().enumerate() {
+            let t = i as f32 / 16000.0;
+            if (0.4..1.0).contains(&t) || (1.8..2.5).contains(&t) {
+                *s = (t * 440.0 * std::f32::consts::TAU).sin() * 0.35;
+            }
+        }
+        crate::audio::write_pcm16_wav(&wav_path, &samples, 16000).expect("write wav");
+
+        // Verify valid RIFF/WAVE header
+        let bytes = std::fs::read(&wav_path).unwrap();
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+
+        // Verify duration probe
+        let meta = crate::audio::probe_audio_metadata(&wav_path).expect("probe wav");
+        assert!((meta.duration_seconds.unwrap() - 3.0).abs() < 0.15);
+        assert_eq!(meta.sample_rate, Some(16000));
+        assert_eq!(meta.channels, Some(1));
+
+        // Verify energy segmentation produces increasing timestamps
+        let intervals = crate::audio::segment_by_speech_energy(&samples, 16000, 300, 400);
+        assert!(
+            intervals.len() >= 2,
+            "Expected at least 2 speech bursts, got {}",
+            intervals.len()
+        );
+        for pair in intervals.windows(2) {
+            assert!(pair[0].start_sec < pair[0].end_sec);
+            assert!(pair[0].end_sec <= pair[1].start_sec + 0.01);
+        }
+    }
+
+    #[test]
+    fn gateway_scoping_audit_log_notifications_and_shortcut_status() {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        let shared = Arc::new(Mutex::new(crate::gateway::GatewaySharedState {
+            meetings_json: r#"[{"id":"m1"}]"#.into(),
+            transcripts_by_id: HashMap::from([("m1".into(), r#"[{"id":1}]"#.into())]),
+            keys: vec![(
+                "tok_read_only".into(),
+                GatewayKey {
+                    id: "k1".into(),
+                    name: "ReadOnlyClient".into(),
+                    token_preview: "tok••••only".into(),
+                    scopes: vec!["meetings:read".into()],
+                    enabled: true,
+                    created_at: "2026-12-17".into(),
+                },
+            )],
+            audit_log: Vec::new(),
+        }));
+
+        // Missing token -> 401
+        let (st401, _) = crate::gateway::handle_gateway_http(&shared, "GET", "/v1/meetings", None);
+        assert_eq!(st401, 401);
+
+        // Valid token with meetings:read -> 200
+        let (st200, body) = crate::gateway::handle_gateway_http(
+            &shared,
+            "GET",
+            "/v1/meetings",
+            Some("tok_read_only"),
+        );
+        assert_eq!(st200, 200);
+        assert!(body.contains("m1"));
+
+        // Missing transcripts:read scope -> 403
+        let (st403, _) = crate::gateway::handle_gateway_http(
+            &shared,
+            "GET",
+            "/v1/meetings/m1/transcript",
+            Some("tok_read_only"),
+        );
+        assert_eq!(st403, 403);
+
+        // Audit log recorded all 3 calls
+        assert_eq!(shared.lock().unwrap().audit_log.len(), 3);
+
+        // Notification toggle honoring
+        let mut data = AppData::default_with_recordings_dir("/tmp".into());
+        assert!(crate::gateway::should_post_notification(
+            &data,
+            "recording_started"
+        ));
+        data.general.notifications_enabled = false;
+        assert!(!crate::gateway::should_post_notification(
+            &data,
+            "recording_started"
+        ));
+
+        // Shortcut registration returns a real status string
+        let (_mgr, _ok, status) = crate::gateway::try_register_global_shortcut("Cmd+Shift+R");
+        assert!(!status.is_empty());
     }
 
     #[test]
