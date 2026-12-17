@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Meetily Pro</title>
+<title>OpenMeeting</title>
 <style>
   :root {
     --bg: #ffffff;
@@ -666,6 +666,12 @@ function renderSidebarNav() {
   if (!ui.snapshot) return;
   const data = ui.snapshot.data;
   const isFull = data.ui_mode === 'full';
+  const brandEl = document.getElementById('app-brand-title');
+  if (brandEl) {
+    brandEl.innerHTML = isFull
+      ? `<div class="brand-mark"><span style="height:8px"></span><span style="height:14px"></span><span style="height:10px"></span></div><span>OpenMeeting</span>`
+      : `<div class="brand-mark"><span style="height:8px"></span><span style="height:14px"></span><span style="height:10px"></span></div><span>Meetily</span><span class="pro-badge">PRO</span>`;
+  }
   const sw = document.getElementById('sidebar-mode-switcher');
   if (sw) {
     sw.innerHTML = `
@@ -1880,10 +1886,10 @@ function renderModal() {
   if (ui.showAbout) {
     slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.showAbout=false;renderModal()}">
       <div class="modal" id="about-modal">
-        <div style="font-size:16px;font-weight:700;margin-bottom:6px;">About Meetily Pro (Independent Recreation)</div>
-        <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:10px;"><strong>Version 1.11.2</strong> — Independent recreation built for Simple (Meetily Pro v1.11.2) and Full workspace modes. Not the signed vendor build.</p>
-        <p style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">All state is persisted atomically under Application Support. API keys are stored separately and redacted from UI, toasts, and logs.</p>
-        <p style="font-size:12px;color:var(--green-text);background:var(--green-soft);padding:8px 10px;border-radius:7px;margin-bottom:14px;">Capability status: Live microphone capture (cpal 16 kHz WAV), local Whisper transcription, WeSpeaker ResNet34 ONNX speaker diarization, local GGUF LLM summaries, Ollama/cloud AI providers, Markdown/PDF/DOCX/JSON/TXT export, NSWorkspace meeting detection, and always-on-top floating pill are active. Only system audio loopback (ScreenCaptureKit) remains unlinked.</p>
+        <div style="font-size:17px;font-weight:700;margin-bottom:4px;">OpenMeeting</div>
+        <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:10px;"><strong>Version 1.11.2</strong> — Rebuilt from the MIT-licensed Meetily (Zackriya Solutions) for more advanced customization.</p>
+        <p style="font-size:12px;color:var(--green-text);background:var(--green-soft);padding:8px 10px;border-radius:7px;margin-bottom:12px;">Working capabilities: Live microphone capture (cpal 16 kHz WAV), local Whisper transcription, WeSpeaker ResNet34 ONNX speaker diarization, local GGUF LLM summaries, Ollama and cloud AI providers, Markdown/PDF/DOCX/JSON/TXT exports, NSWorkspace meeting detection, and always-on-top floating pill. System audio loopback (ScreenCaptureKit) remains unlinked.</p>
+        <p style="font-size:12px;color:var(--fg-muted);margin-bottom:14px;"><strong>MIT Attribution:</strong> OpenMeeting (github.com/yravg/OpenMeeting) is licensed under the MIT License and rebuilt from Meetily by Zackriya Solutions (github.com/Zackriya-Solutions/meetily).</p>
         <div style="text-align:right;"><button class="btn btn-primary btn-sm" onclick="ui.showAbout=false;renderModal()">Close</button></div>
       </div>
     </div>`;

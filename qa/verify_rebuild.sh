@@ -10,6 +10,11 @@ BUNDLE=""
 for candidate in "$APP_DIR/dist/OpenMeeting.app" "$APP_DIR/dist/Meetily Pro Rebuild.app"; do
   [ -d "$candidate" ] && BUNDLE="$candidate" && break
 done
+if [ -z "$BUNDLE" ]; then
+  echo "ERROR: no packaged app under $APP_DIR/dist. Build it first:" >&2
+  echo "  cd $APP_DIR && cargo build --release && bash scripts/package_macos_app.sh" >&2
+  exit 1
+fi
 BIN="$BUNDLE/Contents/MacOS/OpenMeeting"
 [ -x "$BIN" ] || BIN="$BUNDLE/Contents/MacOS/MeetilyProRebuild"
 FIXTURES="${FIXTURES:-$HOME/Library/Application Support/OpenMeeting/fixtures}"

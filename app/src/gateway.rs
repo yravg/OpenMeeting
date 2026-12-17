@@ -99,7 +99,7 @@ pub fn handle_gateway_http(
     if path == "/v1/health" {
         return (
             200,
-            r#"{"status":"ok","service":"meetily-pro-rebuild-gateway"}"#.into(),
+            r#"{"status":"ok","service":"openmeeting-gateway"}"#.into(),
         );
     }
 

@@ -3,19 +3,19 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$APP_DIR/dist"
-BUNDLE="$DIST_DIR/Meetily Pro Rebuild.app"
-BIN_SRC="$APP_DIR/target/release/meetily-pro-rebuild"
+BUNDLE="$DIST_DIR/OpenMeeting.app"
+BIN_SRC="$APP_DIR/target/release/openmeeting"
 
 if [[ ! -x "$BIN_SRC" ]]; then
   echo "Building release binary..."
-  (cd "$APP_DIR" && cargo build --release)
+  (cd "$APP_DIR" && RUSTFLAGS="--remap-path-prefix=$HOME=/home" cargo build --release)
 fi
 
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 
-cp "$BIN_SRC" "$BUNDLE/Contents/MacOS/MeetilyProRebuild"
-chmod +x "$BUNDLE/Contents/MacOS/MeetilyProRebuild"
+cp "$BIN_SRC" "$BUNDLE/Contents/MacOS/openmeeting"
+chmod +x "$BUNDLE/Contents/MacOS/openmeeting"
 
 # Bundle local WeSpeaker ONNX speaker diarization helper
 if [[ -f "$APP_DIR/scripts/diarize.py" ]]; then
@@ -122,17 +122,17 @@ cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key>
   <string>English</string>
   <key>CFBundleDisplayName</key>
-  <string>Meetily Pro Rebuild</string>
+  <string>OpenMeeting</string>
   <key>CFBundleExecutable</key>
-  <string>MeetilyProRebuild</string>
+  <string>openmeeting</string>
   <key>CFBundleIconFile</key>
   <string>app_icon.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>pro.meetily.rebuild</string>
+  <string>ai.openmeeting.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Meetily Pro Rebuild</string>
+  <string>OpenMeeting</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -142,13 +142,13 @@ cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Meetily Pro Rebuild requests microphone access when live audio capture is enabled.</string>
+  <string>OpenMeeting requests microphone access when live audio capture is enabled.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Meetily Pro Rebuild requests system audio capture access when live capture is enabled.</string>
+  <string>OpenMeeting requests system audio capture access when live capture is enabled.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Meetily Pro Rebuild requests screen recording permission for system audio capture when enabled.</string>
+  <string>OpenMeeting requests screen recording permission for system audio capture when enabled.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Meetily Pro Rebuild uses on-device macOS Speech Recognition to transcribe recorded and imported meeting audio.</string>
+  <string>OpenMeeting uses on-device macOS Speech Recognition when Apple Speech is selected.</string>
 </dict>
 </plist>
 PLIST

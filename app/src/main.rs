@@ -298,7 +298,7 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
 
     let mut win_builder = WindowBuilder::new()
-        .with_title("Meetily Pro")
+        .with_title("OpenMeeting")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(960.0, 640.0));
 
@@ -1774,7 +1774,7 @@ Sure! Here is the meeting summary you requested (PREAMBLE_SHOULD_BE_DROPPED):
 Python path configuration:
   PYTHONHOME = '/bogus/venv'
   PYTHONPATH = (not set)
-  program name = '/Users/test/venv/bin/python'
+  program name = '/opt/test/venv/bin/python'
   isolated = 0
   environment = 1
   user site = 1
@@ -1782,11 +1782,11 @@ Python path configuration:
   import site = 1
   is in build tree = 0
   stdlib dir = '/bogus/venv/lib/python3.11'
-  sys._base_executable = '/Users/test/venv/bin/python'
+  sys._base_executable = '/opt/test/venv/bin/python'
   sys.base_prefix = '/bogus/venv'
   sys.base_exec_prefix = '/bogus/venv'
   sys.platlibdir = 'lib'
-  sys.executable = '/Users/test/venv/bin/python'
+  sys.executable = '/opt/test/venv/bin/python'
   sys.prefix = '/bogus/venv'
   sys.exec_prefix = '/bogus/venv'
   sys.path = [
@@ -2010,6 +2010,130 @@ Current thread 0x00000001e3f22c00 (most recent call first):
                 .mode()
                 & 0o777;
             assert_eq!(mode, 0o600, "secrets.json must keep mode 0600 after remove");
+        }
+    }
+
+    #[test]
+    fn computed_default_paths_are_absolute_and_under_current_user_home() {
+        let home = dirs::home_dir().expect("home_dir");
+        let rt = default_runtime_dir();
+        assert!(rt.is_absolute(), "runtime dir must be absolute");
+        assert!(
+            rt.starts_with(&home),
+            "runtime dir {:?} must be under current user home {:?}",
+            rt,
+            home
+        );
+        assert!(rt.ends_with("OpenMeeting"));
+
+        for path_str in [
+            crate::whisper::default_whisper_binary_path(),
+            crate::whisper::default_whisper_models_dir(),
+            crate::llm::default_llama_binary_path(),
+            crate::llm::default_llama_models_dir(),
+            crate::diarize::default_diarization_python_path(),
+            crate::diarize::default_diarization_model_path(),
+        ] {
+            let p = PathBuf::from(&path_str);
+            assert!(p.is_absolute(), "Default path must be absolute: {path_str}");
+            assert!(
+                p.starts_with(&home),
+                "Default path {path_str} must live under current user home {:?}",
+                home
+            );
+        }
+    }
+
+    #[test]
+    fn migrates_legacy_data_and_runtime_dirs_without_data_loss_and_keeps_0600() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path();
+
+        // Populate legacy data dir (pro.meetily.rebuild)
+        let legacy_data = base.join(LEGACY_DATA_DIR_NAME);
+        std::fs::create_dir_all(&legacy_data).expect("mkdir legacy data");
+        let mut d = AppData::default_with_recordings_dir(
+            legacy_data.join("recordings").to_string_lossy().to_string(),
+        );
+        d.ui_mode = UiMode::Full;
+        let secrets = SecretsStore {
+            summary_api_key: Some("sk-migrated-openmeeting-123456".into()),
+            ..Default::default()
+        };
+        save_state_to_dir(&legacy_data, &d, &secrets).expect("save legacy");
+
+        // Populate legacy runtime dir (MeetilyProRebuild)
+        let legacy_rt = base.join(LEGACY_RUNTIME_DIR_NAME);
+        std::fs::create_dir_all(legacy_rt.join("models")).expect("mkdir legacy rt");
+        std::fs::write(legacy_rt.join("models").join("sentinel.bin"), b"MODEL_OK")
+            .expect("write sentinel");
+
+        let new_rt = resolve_and_migrate_runtime_dir(base);
+        let new_data = resolve_and_migrate_data_dir(base);
+
+        assert_eq!(new_rt, base.join("OpenMeeting"));
+        assert_eq!(new_data, base.join("ai.openmeeting.app"));
+        assert_eq!(
+            std::fs::read(new_rt.join("models").join("sentinel.bin")).expect("read migrated model"),
+            b"MODEL_OK"
+        );
+
+        let (reloaded, reloaded_sec) = load_state_from_dir(&new_data);
+        assert_eq!(reloaded.ui_mode, UiMode::Full);
+        assert_eq!(
+            reloaded_sec.summary_api_key.as_deref(),
+            Some("sk-migrated-openmeeting-123456")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(secrets_file_path(&new_data))
+                .expect("meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "Migrated secrets.json must keep mode 0600");
+        }
+    }
+
+    #[test]
+    fn no_literal_user_home_path_in_source_or_release_binary() {
+        let needle = ["/", "U", "s", "e", "r", "s", "/"].concat();
+        let app_root = PathBuf::from(".");
+        let dirs_to_scan = ["src", "web", "scripts", "tests"];
+        for d in dirs_to_scan {
+            let dir_path = app_root.join(d);
+            if !dir_path.is_dir() {
+                continue;
+            }
+            for entry in std::fs::read_dir(&dir_path).expect("read_dir").flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    let content = std::fs::read_to_string(&p).unwrap_or_default();
+                    assert!(
+                        !content.contains(&needle),
+                        "Found forbidden literal user path in {:?}",
+                        p
+                    );
+                }
+            }
+        }
+        let cargo_toml = std::fs::read_to_string(app_root.join("Cargo.toml")).unwrap_or_default();
+        assert!(
+            !cargo_toml.contains(&needle),
+            "Found literal user path in Cargo.toml"
+        );
+
+        let release_bin = app_root.join("target").join("release").join("openmeeting");
+        if release_bin.is_file() {
+            let bytes = std::fs::read(&release_bin).expect("read release bin");
+            let needle_bytes = needle.as_bytes();
+            let found = bytes.windows(needle_bytes.len()).any(|w| w == needle_bytes);
+            assert!(
+                !found,
+                "Found forbidden literal user path inside built release binary {:?}",
+                release_bin
+            );
         }
     }
 }

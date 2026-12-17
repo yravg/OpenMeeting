@@ -9,8 +9,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const DATA_DIR_NAME: &str = "pro.meetily.rebuild";
-pub const LEGACY_DATA_DIR_NAME: &str = "pro.meetnote.rebuild";
+pub const DATA_DIR_NAME: &str = "ai.openmeeting.app";
+pub const LEGACY_DATA_DIR_NAME: &str = "pro.meetily.rebuild";
+pub const LEGACY_DATA_DIR_NAME_V1: &str = "pro.meetnote.rebuild";
+pub const RUNTIME_DIR_NAME: &str = "OpenMeeting";
+pub const LEGACY_RUNTIME_DIR_NAME: &str = "MeetilyProRebuild";
+
+/// Computes `<home>/Library/Application Support` on macOS (or OS data dir elsewhere)
+/// dynamically from `dirs::home_dir()`, never from a literal user path.
+pub fn app_support_base_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            return home.join("Library").join("Application Support");
+        }
+    }
+    dirs::data_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("create_dir_all failed: {e}"))?;
@@ -27,45 +44,103 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolves `<base_dir>/pro.meetily.rebuild` and migrates any existing
-/// `<base_dir>/pro.meetnote.rebuild` folder on first launch without losing data,
-/// enforcing `0o600` permissions on `secrets.json`.
+/// Resolves `<base_dir>/ai.openmeeting.app` and migrates any existing legacy data directory
+/// (`pro.meetily.rebuild` or `pro.meetnote.rebuild`) on first launch without losing data,
+/// rewriting internal paths and enforcing `0o600` permissions on `secrets.json`.
 pub fn resolve_and_migrate_data_dir(base_dir: &Path) -> PathBuf {
     let target = base_dir.join(DATA_DIR_NAME);
-    let legacy = base_dir.join(LEGACY_DATA_DIR_NAME);
+    let legacy_candidates = [
+        base_dir.join(LEGACY_DATA_DIR_NAME),
+        base_dir.join(LEGACY_DATA_DIR_NAME_V1),
+    ];
 
-    if legacy.exists()
-        && !state_file_path(&target).exists()
-        && copy_dir_contents(&legacy, &target).is_ok()
-    {
-        // Update recordings_location if it pointed inside legacy dir
-        let legacy_str = legacy.to_string_lossy().to_string();
-        let target_str = target.to_string_lossy().to_string();
-        let st_path = state_file_path(&target);
-        if let Ok(bytes) = fs::read(&st_path) {
-            if let Ok(mut data) = serde_json::from_slice::<AppData>(&bytes) {
-                if data.general.recordings_location.starts_with(&legacy_str) {
-                    data.general.recordings_location =
-                        data.general
-                            .recordings_location
-                            .replacen(&legacy_str, &target_str, 1);
-                    if let Ok(updated) = serde_json::to_vec_pretty(&data) {
-                        let _ = atomic_write_bytes(&st_path, &updated);
+    if !state_file_path(&target).exists() {
+        for legacy in &legacy_candidates {
+            if legacy.exists() {
+                let moved = if !target.exists() {
+                    fs::rename(legacy, &target).is_ok()
+                } else {
+                    false
+                };
+                let migrated = moved || copy_dir_contents(legacy, &target).is_ok();
+                if migrated {
+                    let legacy_str = legacy.to_string_lossy().to_string();
+                    let target_str = target.to_string_lossy().to_string();
+                    let legacy_rt = base_dir
+                        .join(LEGACY_RUNTIME_DIR_NAME)
+                        .to_string_lossy()
+                        .to_string();
+                    let target_rt = base_dir
+                        .join(RUNTIME_DIR_NAME)
+                        .to_string_lossy()
+                        .to_string();
+                    let st_path = state_file_path(&target);
+                    if let Ok(bytes) = fs::read(&st_path) {
+                        if let Ok(mut data) = serde_json::from_slice::<AppData>(&bytes) {
+                            if data.general.recordings_location.starts_with(&legacy_str) {
+                                data.general.recordings_location = data
+                                    .general
+                                    .recordings_location
+                                    .replacen(&legacy_str, &target_str, 1);
+                            }
+                            rewrite_runtime_paths(&mut data, &legacy_rt, &target_rt);
+                            if let Ok(updated) = serde_json::to_vec_pretty(&data) {
+                                let _ = atomic_write_bytes(&st_path, &updated);
+                            }
+                        }
                     }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let sec = secrets_file_path(&target);
+                        if sec.exists() {
+                            let _ = fs::set_permissions(&sec, fs::Permissions::from_mode(0o600));
+                        }
+                    }
+                    break;
                 }
-            }
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let sec = secrets_file_path(&target);
-            if sec.exists() {
-                let _ = fs::set_permissions(&sec, fs::Permissions::from_mode(0o600));
             }
         }
     }
     let _ = fs::create_dir_all(&target);
     target
+}
+
+/// Resolves `<base_dir>/OpenMeeting` and moves any legacy `<base_dir>/MeetilyProRebuild`
+/// runtime directory (whisper, llama, venv, models, fixtures) into it on first launch
+/// without losing data.
+pub fn resolve_and_migrate_runtime_dir(base_dir: &Path) -> PathBuf {
+    let target = base_dir.join(RUNTIME_DIR_NAME);
+    let legacy = base_dir.join(LEGACY_RUNTIME_DIR_NAME);
+    if legacy.exists() {
+        if !target.exists() {
+            if fs::rename(&legacy, &target).is_err() {
+                let _ = copy_dir_contents(&legacy, &target);
+            }
+        } else if !target.join("models").exists() && legacy.join("models").exists() {
+            let _ = copy_dir_contents(&legacy, &target);
+        }
+    }
+    target
+}
+
+pub fn default_runtime_dir() -> PathBuf {
+    resolve_and_migrate_runtime_dir(&app_support_base_dir())
+}
+
+fn rewrite_runtime_paths(data: &mut AppData, from: &str, to: &str) {
+    for field in [
+        &mut data.transcription.whisper_binary_path,
+        &mut data.transcription.whisper_models_dir,
+        &mut data.summary.llama_binary_path,
+        &mut data.summary.llama_models_dir,
+        &mut data.pro.diarization_python_path,
+        &mut data.pro.diarization_model_path,
+    ] {
+        if field.starts_with(from) {
+            *field = field.replacen(from, to, 1);
+        }
+    }
 }
 
 pub fn resolve_data_dir() -> PathBuf {
@@ -74,7 +149,8 @@ pub fn resolve_data_dir() -> PathBuf {
         let _ = fs::create_dir_all(&p);
         return p;
     }
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let base = app_support_base_dir();
+    let _ = resolve_and_migrate_runtime_dir(&base);
     resolve_and_migrate_data_dir(&base)
 }
 

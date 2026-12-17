@@ -1822,31 +1822,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2532096657941c2fea9c289d370a250971c689d4f143798ff67113ec042024a5"
 
 [[package]]
-name = "meetily-pro-rebuild"
-version = "1.11.2"
-dependencies = [
- "block2",
- "chrono",
- "cpal",
- "dirs",
- "global-hotkey",
- "hound",
- "image",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-web-kit",
- "rfd",
- "serde",
- "serde_json",
- "tao",
- "tempfile",
- "tiny_http",
- "ureq",
- "wry",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2259,6 +2234,31 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "openmeeting"
+version = "1.11.2"
+dependencies = [
+ "block2",
+ "chrono",
+ "cpal",
+ "dirs",
+ "global-hotkey",
+ "hound",
+ "image",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tao",
+ "tempfile",
+ "tiny_http",
+ "ureq",
+ "wry",
+]
 
 [[package]]
 name = "option-ext"

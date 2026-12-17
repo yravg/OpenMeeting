@@ -23,6 +23,11 @@ for candidate in ("OpenMeeting.app", "Meetily Pro Rebuild.app"):
     if os.path.isdir(path):
         BUNDLE = path
         break
+if not BUNDLE:
+    raise SystemExit(
+        f"no packaged app under {os.path.join(APP_DIR, 'dist')}. "
+        f"Build it first: cd {APP_DIR} && cargo build --release && bash scripts/package_macos_app.sh"
+    )
 BIN = os.path.join(BUNDLE, "Contents/MacOS/OpenMeeting")
 if not os.access(BIN, os.X_OK):
     BIN = os.path.join(BUNDLE, "Contents/MacOS/MeetilyProRebuild")

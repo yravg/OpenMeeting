@@ -12,8 +12,7 @@ pub const WESPEAKER_ONNX_DOWNLOAD_URL: &str =
     "https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/resolve/main/onnx/model.onnx";
 
 pub fn default_diarization_python_path() -> String {
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("MeetilyProRebuild")
+    crate::engine::default_runtime_dir()
         .join("venv")
         .join("bin")
         .join("python")
@@ -22,8 +21,7 @@ pub fn default_diarization_python_path() -> String {
 }
 
 pub fn default_diarization_model_path() -> String {
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("MeetilyProRebuild")
+    crate::engine::default_runtime_dir()
         .join("models")
         .join("diarization")
         .join("wespeaker_resnet34.onnx")
@@ -36,21 +34,21 @@ pub fn default_diarization_threshold() -> f32 {
 }
 
 /// Locates `diarize.py` inside the packaged macOS app bundle (`Contents/Resources/diarize.py`)
-/// or the repository `scripts/diarize.py` during development and tests.
+/// or relative to the executable / working directory during development and tests.
 pub fn resolve_diarize_script_path() -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(macos_dir) = exe.parent() {
-            let bundle_res = macos_dir.join("../Resources/diarize.py");
-            if bundle_res.is_file() {
-                return Ok(bundle_res);
+        if let Some(exe_dir) = exe.parent() {
+            for rel in [
+                "../Resources/diarize.py",
+                "../../scripts/diarize.py",
+                "../../../scripts/diarize.py",
+            ] {
+                let candidate = exe_dir.join(rel);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
         }
-    }
-    let manifest_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("scripts")
-        .join("diarize.py");
-    if manifest_script.is_file() {
-        return Ok(manifest_script);
     }
     let cwd_script = PathBuf::from("scripts/diarize.py");
     if cwd_script.is_file() {

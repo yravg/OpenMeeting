@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-BUNDLE_BIN="$APP_DIR/dist/Meetily Pro Rebuild.app/Contents/MacOS/MeetilyProRebuild"
+BUNDLE_BIN="$APP_DIR/dist/OpenMeeting.app/Contents/MacOS/openmeeting"
 
 if [[ ! -x "$BUNDLE_BIN" ]]; then
   echo "ERROR: Packaged binary not found at $BUNDLE_BIN" >&2

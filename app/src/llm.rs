@@ -17,8 +17,7 @@ pub const GGUF_MAGIC: &[u8; 4] = b"GGUF";
 pub const MIN_GGUF_SIZE_BYTES: u64 = 1_048_576; // 1 MiB minimum for a real quantized GGUF model
 
 pub fn default_llama_binary_path() -> String {
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("MeetilyProRebuild")
+    crate::engine::default_runtime_dir()
         .join("llama")
         .join("llama-cli")
         .to_string_lossy()
@@ -26,8 +25,7 @@ pub fn default_llama_binary_path() -> String {
 }
 
 pub fn default_llama_models_dir() -> String {
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("MeetilyProRebuild")
+    crate::engine::default_runtime_dir()
         .join("models")
         .to_string_lossy()
         .to_string()

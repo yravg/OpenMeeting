@@ -8,7 +8,7 @@ import test from 'node:test';
 
 const APP_DIR = path.resolve(import.meta.dirname, '..');
 const HTML_PATH = path.join(APP_DIR, 'web', 'index.html');
-const BIN_PATH = path.join(APP_DIR, 'target', 'debug', 'meetily-pro-rebuild');
+const BIN_PATH = path.join(APP_DIR, 'target', 'debug', 'openmeeting');
 
 function createMiniDom(html) {
   const elements = new Map();
@@ -126,7 +126,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
   try {
     // 1. Bootstrap & verify default Simple mode branding, pill, and NO Pro sidebar navigation
     const rawHtml = fs.readFileSync(HTML_PATH, 'utf8');
-    assert.ok(rawHtml.includes('<title>Meetily Pro</title>'), 'Document title must be Meetily Pro');
+    assert.ok(rawHtml.includes('<title>OpenMeeting</title>'), 'Document title must be OpenMeeting');
     assert.ok(rawHtml.includes('<span>Meetily</span>'), 'Visible sidebar brand must be Meetily Pro');
 
     const boot = await sandbox.callIpc('bootstrap', {});
@@ -139,12 +139,15 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(pillHtml.includes('>Record<'), 'Pill button must read Record');
     assert.ok(!pillHtml.includes('Notes Mode'), 'Pill must not say Notes Mode');
 
-    // Verify About modal identifies independent recreation & truthful capability status
+    // Verify About modal shows OpenMeeting, version 1.11.2, MIT-rebuild line, attribution, and NO tool/generator names
     document.getElementById('btn-open-about').dispatch('click');
     const aboutHtml = document.getElementById('modal-slot').innerHTML;
-    assert.ok(aboutHtml.includes('Independent Recreation'), 'About must state independent recreation');
+    assert.ok(aboutHtml.includes('OpenMeeting'), 'About must show OpenMeeting');
     assert.ok(aboutHtml.includes('1.11.2'), 'About must display version 1.11.2');
+    assert.ok(aboutHtml.includes('Rebuilt from the MIT-licensed Meetily (Zackriya Solutions) for more advanced customization'), 'About must show MIT-rebuild line');
+    assert.ok(aboutHtml.includes('MIT Attribution'), 'About must show MIT attribution');
     assert.ok(aboutHtml.includes('ScreenCaptureKit') && aboutHtml.includes('unlinked'), 'About must truthfully disclose remaining unlinked capability');
+    assert.ok(!aboutHtml.includes('Craft Anything'), 'About must not mention any build tool or generator');
 
     const navHtmlSimple = document.getElementById('sidebar-nav').innerHTML;
     assert.ok(navHtmlSimple.includes('Home'));
@@ -349,9 +352,14 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     await sandbox.callIpc('update_recordings', { auto_record_start_delay_seconds: 25, auto_record_end_delay_seconds: 90 });
 
     const navHtmlFull = document.getElementById('sidebar-nav').innerHTML;
+    assert.ok(document.getElementById('app-brand-title').innerHTML.includes('OpenMeeting'), 'Full mode sidebar must show OpenMeeting');
     assert.ok(navHtmlFull.includes('Speaker Profiles'), 'Full mode must show Speaker Profiles');
     assert.ok(navHtmlFull.includes('Templates'), 'Full mode must show Templates');
     assert.ok(navHtmlFull.includes('Integrations & API'), 'Full mode must show Integrations & API');
+    // Verify Settings path fields show paths under current user's home directory
+    sandbox.openSettingsTab('transcription');
+    const trPathsHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(trPathsHtml.includes(os.homedir()), 'Settings path fields must show paths under current user home directory');
     assert.ok(document.getElementById('sidebar-mode-switcher').innerHTML.includes('class="seg-btn active" id="btn-sidebar-mode-full"'), 'Sidebar switcher must highlight Full');
     sandbox.openSettingsTab('advanced');
     const settingsFullHtml = document.getElementById('main-content').innerHTML;
@@ -510,7 +518,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(expText.includes('DOM E2E Meeting Renamed'));
 
     // 9. Real audio import: prefer installed real speech fixture sp_LDC93S1.wav for true Whisper transcript!
-    const realFixture = path.join(os.homedir(), 'Library', 'Application Support', 'MeetilyProRebuild', 'fixtures', 'sp_LDC93S1.wav');
+    const realFixture = path.join(os.homedir(), 'Library', 'Application Support', 'OpenMeeting', 'fixtures', 'sp_LDC93S1.wav');
     const sampleFile = fs.existsSync(realFixture) ? realFixture : path.join(dataDir, 'board_call.wav');
     if (!fs.existsSync(realFixture)) {
       const sr = 16000;

@@ -14,9 +14,7 @@ const GGML_MAGIC: [u8; 4] = *b"lmgg";
 const MIN_GGML_MODEL_BYTES: u64 = 1_000_000;
 
 pub fn default_whisper_base_dir() -> PathBuf {
-    let mut base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.push("MeetilyProRebuild");
-    base
+    crate::engine::default_runtime_dir()
 }
 
 pub fn default_whisper_binary_path() -> String {

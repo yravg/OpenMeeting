@@ -1,8 +1,8 @@
 [package]
-name = "meetily-pro-rebuild"
+name = "openmeeting"
 version = "1.11.2"
 edition = "2021"
-description = "Meetily Pro Rebuild — real audio capture, playback, speech transcription, gateway, and Simple/Full modes"
+description = "OpenMeeting — rebuilt from the MIT-licensed Meetily (Zackriya Solutions) for more advanced customization"
 
 [dependencies]
 tao = "0.32"
