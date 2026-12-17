@@ -1,4 +1,7 @@
 use crate::audio::{probe_audio_metadata, LiveMicRecorder, LoopbackAudioServer};
+use crate::diarize::{
+    check_diarization_readiness, diarize_meeting_segments, download_diarization_model,
+};
 use crate::engine::*;
 use crate::gateway::{post_notification_if_enabled, GatewayHandle, GatewaySharedState};
 use crate::llm::{
@@ -38,6 +41,7 @@ pub struct AppSnapshot {
     pub models: Vec<ModelReadiness>,
     pub whisper: WhisperReadiness,
     pub llama: LlamaReadiness,
+    pub diarization: DiarizationReadiness,
     pub ollama: OllamaStatus,
     pub capture: CaptureCapability,
     pub detection: MeetingDetectionState,
@@ -76,6 +80,7 @@ pub struct AppController {
     pub shortcut_registered: bool,
     pub shortcut_status: String,
     pub last_import_path: Option<String>,
+    pub diarization_readiness: DiarizationReadiness,
     pub ollama_status: OllamaStatus,
     pub summary_cancel_flag: Arc<AtomicBool>,
     pub detection_state: MeetingDetectionState,
@@ -102,6 +107,11 @@ impl AppController {
         }
         let ollama_endpoint = data.summary.ollama_endpoint.clone();
         let detection_enabled = data.pro.meeting_detection_enabled;
+        let diarization_readiness = check_diarization_readiness(
+            &data.pro.diarization_python_path,
+            &data.pro.diarization_model_path,
+            data.pro.diarization_threshold,
+        );
         let mut ctrl = Self {
             data_dir,
             data,
@@ -114,6 +124,7 @@ impl AppController {
             shortcut_registered: false,
             shortcut_status: "Not registered (headless/IPC mode)".into(),
             last_import_path: None,
+            diarization_readiness,
             ollama_status: OllamaStatus {
                 running: false,
                 endpoint: ollama_endpoint,
@@ -242,6 +253,7 @@ impl AppController {
             models,
             whisper,
             llama,
+            diarization: self.diarization_readiness.clone(),
             ollama: self.ollama_status.clone(),
             capture: probe_capture_capability(active_mic),
             detection: self.detection_state.clone(),
@@ -645,6 +657,37 @@ impl AppController {
                                                 hand_edited_speaker: false,
                                             });
                                         }
+                                        if self.data.pro.diarization_enabled
+                                            && !m.segments.is_empty()
+                                        {
+                                            match diarize_meeting_segments(
+                                                &wav_path,
+                                                &mut m.segments,
+                                                &mut self.data.speaker_profiles,
+                                                &self.data.pro,
+                                                &self.data_dir,
+                                            ) {
+                                                Ok((_, dnote)) => {
+                                                    m.diarized = true;
+                                                    let cur = m
+                                                        .transcription_note
+                                                        .take()
+                                                        .unwrap_or_default();
+                                                    m.transcription_note =
+                                                        Some(format!("{cur} • {dnote}"));
+                                                }
+                                                Err(derr) => {
+                                                    m.diarized = false;
+                                                    let cur = m
+                                                        .transcription_note
+                                                        .take()
+                                                        .unwrap_or_default();
+                                                    m.transcription_note = Some(format!(
+                                                        "{cur} • Diarization unavailable: {derr}"
+                                                    ));
+                                                }
+                                            }
+                                        }
                                     }
                                     Err(err_msg) => {
                                         m.transcription_note = Some(err_msg);
@@ -796,12 +839,12 @@ impl AppController {
                     .unwrap_or(false);
                 let profiles = self.data.speaker_profiles.clone();
                 if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
-                    let old_speaker = m
+                    let old_speaker_info = m
                         .segments
                         .iter()
                         .find(|s| s.id == seg_id)
-                        .map(|s| s.speaker_name.clone());
-                    let Some(prev_name) = old_speaker else {
+                        .map(|s| (s.speaker_key.clone(), s.speaker_name.clone()));
+                    let Some((prev_key, prev_name)) = old_speaker_info else {
                         return self.err_resp(id, "Segment not found");
                     };
                     let (new_key, new_name) = if let Some(name) = speaker_name {
@@ -809,7 +852,7 @@ impl AppController {
                             .iter()
                             .find(|pr| pr.display_name == name)
                             .map(|pr| pr.speaker_key.clone())
-                            .unwrap_or_else(|| "SPEAKER_CUSTOM".into());
+                            .unwrap_or_else(|| prev_key.clone());
                         (key, name)
                     } else if !profiles.is_empty() {
                         let cur = profiles
@@ -830,6 +873,15 @@ impl AppController {
                             seg.hand_edited_speaker = true;
                             updated_count += 1;
                         }
+                    }
+                    // Rename the matching stored speaker profile so its 256-dim embedding carries the new name
+                    if let Some(prof) = self
+                        .data
+                        .speaker_profiles
+                        .iter_mut()
+                        .find(|pr| pr.speaker_key == prev_key || pr.display_name == prev_name)
+                    {
+                        prof.display_name = new_name.clone();
                     }
                     if let Err(e) = self.persist() {
                         return self.err_resp(id, e);
@@ -1037,6 +1089,39 @@ impl AppController {
                     Ok(mut meeting) => {
                         let mid = meeting.id.clone();
                         let size = meeting.audio_size_bytes.unwrap_or(0);
+                        if self.data.pro.diarization_enabled && !meeting.segments.is_empty() {
+                            if let Some(ref ap) = meeting.audio_path {
+                                match diarize_meeting_segments(
+                                    Path::new(ap),
+                                    &mut meeting.segments,
+                                    &mut self.data.speaker_profiles,
+                                    &self.data.pro,
+                                    &self.data_dir,
+                                ) {
+                                    Ok((_, dnote)) => {
+                                        meeting.diarized = true;
+                                        let base_note = meeting
+                                            .transcription_note
+                                            .take()
+                                            .unwrap_or_else(|| "Imported audio file".into());
+                                        meeting.transcription_note =
+                                            Some(format!("{base_note} • {dnote}"));
+                                    }
+                                    Err(derr) => {
+                                        meeting.diarized = false;
+                                        let base_note = meeting
+                                            .transcription_note
+                                            .take()
+                                            .unwrap_or_else(|| "Imported audio file".into());
+                                        meeting.transcription_note = Some(format!(
+                                            "{base_note} • Diarization unavailable: {derr}"
+                                        ));
+                                    }
+                                }
+                            }
+                        } else {
+                            meeting.diarized = false;
+                        }
                         let seg_count = meeting.segments.len();
                         if let Some(ref ap) = meeting.audio_path {
                             if let Some(ref srv) = self.audio_server {
@@ -1096,6 +1181,30 @@ impl AppController {
                 let tcfg = self.data.transcription.clone();
                 if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
                     apply_retranscription(m, &prov, &model, preserve, &tcfg);
+                    if self.data.pro.diarization_enabled && !m.segments.is_empty() {
+                        if let Some(ref ap) = m.audio_path {
+                            let ap_path = PathBuf::from(ap);
+                            if ap_path.is_file() {
+                                match diarize_meeting_segments(
+                                    &ap_path,
+                                    &mut m.segments,
+                                    &mut self.data.speaker_profiles,
+                                    &self.data.pro,
+                                    &self.data_dir,
+                                ) {
+                                    Ok((_, dnote)) => {
+                                        m.diarized = true;
+                                        m.transcription_note = Some(dnote);
+                                    }
+                                    Err(derr) => {
+                                        m.diarized = false;
+                                        m.transcription_note =
+                                            Some(format!("Diarization unavailable: {derr}"));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Err(e) = self.persist() {
                         return self.err_resp(id, e);
                     }
@@ -1673,6 +1782,15 @@ impl AppController {
                 if let Some(v) = p.get("local_speaker_label").and_then(Value::as_str) {
                     self.data.pro.local_speaker_label = v.to_string();
                 }
+                if let Some(v) = p.get("diarization_python_path").and_then(Value::as_str) {
+                    self.data.pro.diarization_python_path = v.trim().to_string();
+                }
+                if let Some(v) = p.get("diarization_model_path").and_then(Value::as_str) {
+                    self.data.pro.diarization_model_path = v.trim().to_string();
+                }
+                if let Some(v) = p.get("diarization_threshold").and_then(Value::as_f64) {
+                    self.data.pro.diarization_threshold = (v as f32).clamp(0.10, 0.99);
+                }
                 if let Some(v) = p.get("live_precompute").and_then(Value::as_bool) {
                     self.data.pro.live_precompute = v;
                 }
@@ -1701,10 +1819,62 @@ impl AppController {
                         Local::now().format("%Y-%m-%d").to_string()
                     };
                 }
+                self.diarization_readiness = check_diarization_readiness(
+                    &self.data.pro.diarization_python_path,
+                    &self.data.pro.diarization_model_path,
+                    self.data.pro.diarization_threshold,
+                );
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);
                 }
                 self.ok_resp(id, None, None)
+            }
+
+            "check_diarization_readiness" => {
+                self.diarization_readiness = check_diarization_readiness(
+                    &self.data.pro.diarization_python_path,
+                    &self.data.pro.diarization_model_path,
+                    self.data.pro.diarization_threshold,
+                );
+                let msg = self.diarization_readiness.message.clone();
+                self.ok_resp(id, Some(msg), None)
+            }
+
+            "download_diarization_model" => {
+                let model_path = PathBuf::from(&self.data.pro.diarization_model_path);
+                match download_diarization_model(&model_path) {
+                    Ok((path, size)) => {
+                        self.diarization_readiness = check_diarization_readiness(
+                            &self.data.pro.diarization_python_path,
+                            &self.data.pro.diarization_model_path,
+                            self.data.pro.diarization_threshold,
+                        );
+                        self.active_job = Some(ActiveJobState {
+                            id: format!("job-diar-{}", Local::now().format("%H%M%S")),
+                            kind: "download".into(),
+                            label: "Downloaded WeSpeaker ResNet34 ONNX".into(),
+                            stage: format!(
+                                "Verified ONNX size ({:.1} MB) at {}",
+                                size as f64 / (1024.0 * 1024.0),
+                                path.display()
+                            ),
+                            progress: 100,
+                            cancelled: false,
+                            completed: true,
+                            error: None,
+                        });
+                        let _ = self.persist();
+                        self.ok_resp(
+                            id,
+                            Some(format!(
+                                "Downloaded and verified WeSpeaker ResNet34 ONNX ({:.1} MB)",
+                                size as f64 / (1024.0 * 1024.0)
+                            )),
+                            None,
+                        )
+                    }
+                    Err(e) => self.err_resp(id, e),
+                }
             }
 
             "reveal_license_key" => {
@@ -1760,6 +1930,7 @@ impl AppController {
                     color_idx: idx % 6,
                     sample_count: 1,
                     last_seen: Local::now().format("%Y-%m-%d %H:%M").to_string(),
+                    embedding: Vec::new(),
                 });
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);

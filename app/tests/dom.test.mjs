@@ -316,7 +316,16 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(expDocx.result.size_bytes > 100, 'Exported DOCX must report real byte size');
     assert.equal(fs.readFileSync(expDocx.result.path).subarray(0, 2).toString(), 'PK');
 
-    // 8.5 Real meeting detection panel and cpal device selector in Settings > Recordings
+    // 8.5 Real meeting detection panel, cpal device selector, and Speaker Diarization settings
+    sandbox.openSettingsTab('transcription');
+    const trHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(trHtml.includes('id="diarization-settings-card"'), 'Transcription settings must render Speaker Diarization card');
+    assert.ok(trHtml.includes('id="diarization-readiness-banner"'), 'Diarization settings must render readiness banner');
+    assert.ok(trHtml.includes('id="btn-download-diar-model"'), 'Diarization settings must render Download Diarization Model button');
+    assert.ok(trHtml.includes('id="inp-diar-python"'), 'Diarization settings must render Python path input');
+    assert.ok(trHtml.includes('id="inp-diar-model"'), 'Diarization settings must render ONNX model path input');
+    assert.ok(trHtml.includes('id="inp-diar-threshold"'), 'Diarization settings must render similarity threshold input');
+
     sandbox.openSettingsTab('recordings');
     const recHtml = document.getElementById('main-content').innerHTML;
     assert.ok(recHtml.includes('id="meeting-detection-panel"'), 'Recordings settings must show real meeting detection panel');

@@ -1,4 +1,5 @@
 mod audio;
+mod diarize;
 mod engine;
 mod gateway;
 mod ipc;
@@ -1408,6 +1409,213 @@ Sure! Here is the meeting summary you requested (PREAMBLE_SHOULD_BE_DROPPED):
             has_real_ts,
             "Expected a real transcript timestamp inside the 1.5B summary:\n{}",
             sum.markdown
+        );
+    }
+
+    #[test]
+    fn diarization_readiness_reports_missing_python_missing_model_and_ready_distinctly() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+
+        // 1. Missing python
+        let r1 = ctrl.handle_request(IpcRequest {
+            id: 80,
+            cmd: "update_pro_config".into(),
+            payload: json!({
+                "diarization_python_path": tmp.path().join("no-python").to_string_lossy(),
+                "diarization_model_path": tmp.path().join("no-model.onnx").to_string_lossy(),
+                "diarization_threshold": 0.75
+            }),
+        });
+        assert!(r1.ok);
+        assert_eq!(r1.snapshot.diarization.status, "missing_python");
+
+        // 2. Real python 3.11 venv (if present) + missing model => missing_model
+        let real_py = PathBuf::from(crate::diarize::default_diarization_python_path());
+        if real_py.is_file() {
+            let r2 = ctrl.handle_request(IpcRequest {
+                id: 81,
+                cmd: "update_pro_config".into(),
+                payload: json!({
+                    "diarization_python_path": real_py.to_string_lossy(),
+                    "diarization_model_path": tmp.path().join("missing.onnx").to_string_lossy()
+                }),
+            });
+            assert_eq!(r2.snapshot.diarization.status, "missing_model");
+
+            // 3. Real python + valid-sized ONNX file => ready
+            let real_model = PathBuf::from(crate::diarize::default_diarization_model_path());
+            if real_model.is_file() {
+                let r3 = ctrl.handle_request(IpcRequest {
+                    id: 82,
+                    cmd: "update_pro_config".into(),
+                    payload: json!({
+                        "diarization_model_path": real_model.to_string_lossy()
+                    }),
+                });
+                assert_eq!(r3.snapshot.diarization.status, "ready");
+                assert!(r3.snapshot.diarization.model_size_bytes > 1_000_000);
+            }
+        }
+    }
+
+    #[test]
+    fn diarization_profile_matching_honours_threshold_and_preserves_hand_edited_labels() {
+        let mut emb_a = vec![0.0f32; 256];
+        emb_a[0] = 1.0;
+        let mut emb_b = vec![0.0f32; 256];
+        emb_b[1] = 1.0;
+
+        let mut profiles = vec![SpeakerProfile {
+            id: "sp-known".into(),
+            speaker_key: "speaker_alice".into(),
+            display_name: "Alice".into(),
+            role: "Lead".into(),
+            color_idx: 0,
+            sample_count: 5,
+            last_seen: "2026-12-17".into(),
+            embedding: emb_a.clone(),
+        }];
+
+        let mut segs = vec![
+            TranscriptSegment {
+                id: 1,
+                timestamp: "00:00".into(),
+                audio_start_time: 0.0,
+                audio_end_time: 2.0,
+                speaker_key: "SPEAKER_00".into(),
+                speaker_name: "Unattributed".into(),
+                text: "First utterance".into(),
+                confidence: 0.9,
+                hand_edited_speaker: false,
+            },
+            TranscriptSegment {
+                id: 2,
+                timestamp: "00:02".into(),
+                audio_start_time: 2.0,
+                audio_end_time: 4.0,
+                speaker_key: "SPEAKER_00".into(),
+                speaker_name: "Unattributed".into(),
+                text: "Second utterance".into(),
+                confidence: 0.9,
+                hand_edited_speaker: false,
+            },
+            TranscriptSegment {
+                id: 3,
+                timestamp: "00:04".into(),
+                audio_start_time: 4.0,
+                audio_end_time: 6.0,
+                speaker_key: "SPEAKER_CUSTOM".into(),
+                speaker_name: "Hand Edited Name".into(),
+                text: "Third utterance".into(),
+                confidence: 0.9,
+                hand_edited_speaker: true,
+            },
+        ];
+
+        let helper_out = vec![
+            crate::diarize::HelperSegmentOutput {
+                index: 0,
+                cluster_id: 0,
+                speaker_label: "Speaker 1".into(),
+                embedding: emb_a,
+            },
+            crate::diarize::HelperSegmentOutput {
+                index: 1,
+                cluster_id: 1,
+                speaker_label: "Speaker 2".into(),
+                embedding: emb_b.clone(),
+            },
+            crate::diarize::HelperSegmentOutput {
+                index: 2,
+                cluster_id: 1,
+                speaker_label: "Speaker 2".into(),
+                embedding: emb_b,
+            },
+        ];
+
+        let count = crate::diarize::apply_diarization_with_profiles(
+            &mut segs,
+            &helper_out,
+            &mut profiles,
+            0.75,
+            true,
+        );
+        assert_eq!(count, 2);
+        assert_eq!(
+            segs[0].speaker_name, "Alice",
+            "Cluster matching stored profile must reuse Alice"
+        );
+        assert_eq!(
+            segs[1].speaker_name, "Speaker 2",
+            "Unmatched cluster must become Speaker 2"
+        );
+        assert_eq!(
+            segs[2].speaker_name, "Hand Edited Name",
+            "Hand-edited speaker label must survive diarization"
+        );
+        assert!(
+            profiles
+                .iter()
+                .any(|p| p.display_name == "Speaker 2" && p.embedding.len() == 256),
+            "New cluster must persist a 256-dim embedding profile"
+        );
+    }
+
+    #[test]
+    fn e2e_two_speakers_fixture_finds_exactly_two_speakers_and_separates_voices() {
+        let fixture = crate::whisper::default_whisper_base_dir()
+            .join("fixtures")
+            .join("two_speakers_16k.wav");
+        let py = PathBuf::from(crate::diarize::default_diarization_python_path());
+        let model = PathBuf::from(crate::diarize::default_diarization_model_path());
+        let wbin = PathBuf::from(crate::whisper::default_whisper_binary_path());
+        if !fixture.is_file() || !py.is_file() || !model.is_file() || !wbin.is_file() {
+            return;
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        let resp = ctrl.handle_request(IpcRequest {
+            id: 85,
+            cmd: "import_audio_file".into(),
+            payload: json!({ "path": fixture.to_string_lossy() }),
+        });
+        assert!(resp.ok, "Import failed: {:?}", resp.error);
+        let m = &ctrl.data.meetings[0];
+        assert!(m.diarized, "Meeting must be marked diarized");
+        assert!(
+            m.segments.len() >= 2,
+            "Expected multiple utterances in two_speakers_16k.wav, got {}",
+            m.segments.len()
+        );
+        let unique_speakers: std::collections::HashSet<&str> =
+            m.segments.iter().map(|s| s.speaker_name.as_str()).collect();
+        assert_eq!(
+            unique_speakers.len(),
+            2,
+            "Expected exactly 2 speakers, got {:?} across segments {:?}",
+            unique_speakers,
+            m.segments
+                .iter()
+                .map(|s| (&s.timestamp, &s.speaker_name, &s.text))
+                .collect::<Vec<_>>()
+        );
+        // Voices alternate in the fixture (0,2,4,6 vs 1,3,5,7): verify adjacent pairs differ
+        assert_ne!(
+            m.segments[0].speaker_name, m.segments[1].speaker_name,
+            "Utterances of the two interleaved voices must land in different speaker groups"
+        );
+        // Verify 256-dim embeddings were persisted on speaker profiles
+        let embedded_profiles = ctrl
+            .data
+            .speaker_profiles
+            .iter()
+            .filter(|p| p.embedding.len() == 256)
+            .count();
+        assert_eq!(
+            embedded_profiles, 2,
+            "Expected 2 persisted 256-dim speaker profiles"
         );
     }
 }

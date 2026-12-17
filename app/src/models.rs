@@ -120,6 +120,8 @@ pub struct SpeakerProfile {
     pub color_idx: usize,
     pub sample_count: u32,
     pub last_seen: String,
+    #[serde(default)]
+    pub embedding: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +240,12 @@ pub struct ProConfig {
     pub diarization_enabled: bool,
     pub diarization_mode: String,
     pub local_speaker_label: String,
+    #[serde(default = "crate::diarize::default_diarization_python_path")]
+    pub diarization_python_path: String,
+    #[serde(default = "crate::diarize::default_diarization_model_path")]
+    pub diarization_model_path: String,
+    #[serde(default = "crate::diarize::default_diarization_threshold")]
+    pub diarization_threshold: f32,
     pub live_precompute: bool,
     pub auto_match_profiles: bool,
     pub preserve_hand_labels_on_retranscribe: bool,
@@ -353,6 +361,19 @@ pub struct LlamaReadiness {
     pub model_path: String,
     pub model_size_bytes: u64,
     pub installed_models: Vec<InstalledGgufModel>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiarizationReadiness {
+    pub status: String,
+    pub python_exists: bool,
+    pub onnxruntime_available: bool,
+    pub model_exists: bool,
+    pub model_size_bytes: u64,
+    pub python_path: String,
+    pub model_path: String,
+    pub threshold: f32,
     pub message: String,
 }
 
@@ -857,6 +878,7 @@ impl AppData {
                     color_idx: 0,
                     sample_count: 1,
                     last_seen: "2026-12-17 09:30".into(),
+                    embedding: Vec::new(),
                 },
                 SpeakerProfile {
                     id: "prof-1".into(),
@@ -866,6 +888,7 @@ impl AppData {
                     color_idx: 1,
                     sample_count: 14,
                     last_seen: "2026-12-17 09:30".into(),
+                    embedding: Vec::new(),
                 },
                 SpeakerProfile {
                     id: "prof-2".into(),
@@ -875,6 +898,7 @@ impl AppData {
                     color_idx: 2,
                     sample_count: 19,
                     last_seen: "2026-12-17 09:30".into(),
+                    embedding: Vec::new(),
                 },
             ],
             templates: Self::built_in_templates(),
@@ -965,6 +989,9 @@ impl AppData {
                 diarization_enabled: true,
                 diarization_mode: "channel".into(),
                 local_speaker_label: "Host".into(),
+                diarization_python_path: crate::diarize::default_diarization_python_path(),
+                diarization_model_path: crate::diarize::default_diarization_model_path(),
+                diarization_threshold: crate::diarize::default_diarization_threshold(),
                 live_precompute: true,
                 auto_match_profiles: true,
                 preserve_hand_labels_on_retranscribe: true,

@@ -17,6 +17,12 @@ mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp "$BIN_SRC" "$BUNDLE/Contents/MacOS/MeetilyProRebuild"
 chmod +x "$BUNDLE/Contents/MacOS/MeetilyProRebuild"
 
+# Bundle local WeSpeaker ONNX speaker diarization helper
+if [[ -f "$APP_DIR/scripts/diarize.py" ]]; then
+  cp "$APP_DIR/scripts/diarize.py" "$BUNDLE/Contents/Resources/diarize.py"
+  chmod +x "$BUNDLE/Contents/Resources/diarize.py"
+fi
+
 # Bundle compiled macOS Speech framework transcription helper
 if [[ -x /usr/bin/swiftc ]]; then
   SPEECH_SRC="$(mktemp -d)/speech_transcribe.swift"

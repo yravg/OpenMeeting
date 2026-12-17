@@ -1166,6 +1166,40 @@ function renderSettingsView() {
             </div>
           `).join('')}
         </div>
+      </div>
+
+      <div class="card" id="diarization-settings-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div class="card-title" style="margin:0;">Speaker Diarization (WeSpeaker ResNet34 ONNX)</div>
+          <div class="toolbar-group">
+            <button class="btn btn-outline btn-sm" id="btn-check-diarization" onclick="callIpc('check_diarization_readiness',{})">Check Readiness</button>
+            <button class="btn btn-primary btn-sm" id="btn-download-diar-model" onclick="callIpc('download_diarization_model',{})">Download Diarization Model</button>
+          </div>
+        </div>
+        ${(() => {
+          const d = ui.snapshot.diarization || { status: 'missing_python', message: 'Not checked', model_path: '', threshold: 0.75 };
+          const ok = d.status === 'ready';
+          return `
+            <div id="diarization-readiness-banner" style="font-size:12px;padding:8px 10px;border-radius:7px;margin-bottom:12px;background:${ok ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${ok ? 'var(--green-text)' : 'var(--amber-text)'};">
+              <strong>Diarization (${esc(d.status)}):</strong> ${esc(d.message)}
+            </div>
+            <div class="toggle-row" style="margin-bottom:10px;">
+              <div><strong>Enable Local Speaker Diarization</strong><div style="font-size:12px;color:var(--fg-muted);">Cluster segments into Speaker 1, Speaker 2, ... and match 256-dim speaker profiles.</div></div>
+              ${renderSwitch('sw-diar-transcription', data.pro.diarization_enabled, "callIpc('update_pro_config',{diarization_enabled:this.checked})", 'Enable Local Speaker Diarization')}
+            </div>
+            <div class="form-grid">
+              <div class="field"><label>Python 3.11 Interpreter Path (with onnxruntime)</label>
+                <input id="inp-diar-python" class="input mono" value="${esc(data.pro.diarization_python_path || '')}" onchange="callIpc('update_pro_config',{diarization_python_path:this.value})" />
+              </div>
+              <div class="field"><label>WeSpeaker ONNX Model Path</label>
+                <input id="inp-diar-model" class="input mono" value="${esc(data.pro.diarization_model_path || '')}" onchange="callIpc('update_pro_config',{diarization_model_path:this.value})" />
+              </div>
+              <div class="field"><label>Speaker Similarity Threshold (${Number(data.pro.diarization_threshold || 0.75).toFixed(2)})</label>
+                <input id="inp-diar-threshold" class="input" type="number" step="0.05" min="0.1" max="0.99" value="${Number(data.pro.diarization_threshold || 0.75).toFixed(2)}" onchange="callIpc('update_pro_config',{diarization_threshold:Number(this.value)})" />
+              </div>
+            </div>
+          `;
+        })()}
       </div>`;
   } else if (ui.settingsTab === 'summary') {
     const s = data.summary;
