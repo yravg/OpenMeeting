@@ -2136,4 +2136,98 @@ Current thread 0x00000001e3f22c00 (most recent call first):
             );
         }
     }
+
+    #[test]
+    fn dmg_script_exists_is_executable_names_image_and_uses_hdiutil() {
+        let script = PathBuf::from("scripts/make_dmg.sh");
+        assert!(script.is_file(), "scripts/make_dmg.sh must exist");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&script)
+                .expect("metadata")
+                .permissions()
+                .mode();
+            assert!(
+                mode & 0o111 != 0,
+                "scripts/make_dmg.sh must be executable (mode {:o})",
+                mode
+            );
+        }
+        let body = std::fs::read_to_string(&script).expect("read make_dmg.sh");
+        assert!(body.contains("hdiutil"), "make_dmg.sh must use hdiutil");
+        assert!(
+            body.contains("OpenMeeting-${VERSION}-aarch64.dmg"),
+            "make_dmg.sh must produce OpenMeeting-<version>-aarch64.dmg"
+        );
+        assert!(
+            body.contains("ln -s /Applications"),
+            "make_dmg.sh must include /Applications symlink"
+        );
+        assert!(
+            body.contains("VOL_NAME=\"OpenMeeting\""),
+            "make_dmg.sh must name volume OpenMeeting"
+        );
+    }
+
+    #[test]
+    fn nsis_and_powershell_installer_scripts_agree_on_product_version_and_output() {
+        let nsi =
+            std::fs::read_to_string("installer/OpenMeeting.nsi").expect("read OpenMeeting.nsi");
+        let ps1 =
+            std::fs::read_to_string("tools/build-installer.ps1").expect("read build-installer.ps1");
+
+        // Both agree on product name OpenMeeting
+        assert!(nsi.contains("!define PRODUCT_NAME \"OpenMeeting\""));
+        assert!(ps1.contains("$ProductName = \"OpenMeeting\""));
+
+        // Both agree on defines passed from build script to NSIS
+        for def in [
+            "PRODUCT_NAME",
+            "PRODUCT_VERSION",
+            "SOURCE_EXE",
+            "OUTPUT_FILE",
+        ] {
+            assert!(nsi.contains(def), "NSIS missing define {def}");
+            assert!(
+                ps1.contains(&format!("/D{def}=")),
+                "PS1 missing define /D{def}="
+            );
+        }
+
+        // PS1 reads version from Cargo.toml and both agree on output file pattern OpenMeeting-Setup-<version>.exe
+        assert!(ps1.contains("Cargo.toml"));
+        assert!(nsi.contains("OpenMeeting-Setup-${PRODUCT_VERSION}.exe"));
+        assert!(ps1.contains("OpenMeeting-Setup-$ProductVersion.exe"));
+
+        // NSIS registers shortcuts, icons, and uninstall info; PS1 fails loudly if makensis missing
+        assert!(nsi.contains("CreateShortCut \"$DESKTOP\\${PRODUCT_NAME}.lnk\""));
+        assert!(
+            nsi.contains("CreateShortCut \"$SMPROGRAMS\\${PRODUCT_NAME}\\${PRODUCT_NAME}.lnk\"")
+        );
+        assert!(nsi.contains("WriteUninstaller"));
+        assert!(nsi.contains("MUI_ICON") && nsi.contains("MUI_UNICON"));
+        assert!(ps1.contains("Get-Command makensis") && ps1.contains("exit 1"));
+    }
+
+    #[test]
+    fn release_workflow_runs_checks_builds_and_uploads_both_unsigned_artifacts() {
+        let yml = std::fs::read_to_string(".github/workflows/release.yml")
+            .expect("read .github/workflows/release.yml");
+        assert!(yml.contains("macos-latest"));
+        assert!(yml.contains("windows-latest"));
+        assert!(yml.contains("cargo fmt --check"));
+        assert!(yml.contains("cargo clippy --all-targets -- -D warnings"));
+        assert!(yml.contains("cargo test --all-targets"));
+        assert!(yml.contains("node --test tests/dom.test.mjs"));
+        assert!(yml.contains("scripts/make_dmg.sh"));
+        assert!(yml.contains("tools/build-installer.ps1"));
+        assert!(yml.contains("OpenMeeting-*-aarch64.dmg"));
+        assert!(yml.contains("OpenMeeting-Setup-*.exe"));
+        assert!(yml.to_lowercase().contains("unsigned"));
+        assert!(
+            !yml.contains("secrets."),
+            "Workflow must require no secrets"
+        );
+    }
 }

@@ -47,6 +47,9 @@ MIT licensed, free and open source, like Meetily itself.
 | macOS (Apple Silicon) | `.dmg` installer | Open the image, drag OpenMeeting into Applications, then open it from Applications |
 | Windows (x64) | `.exe` installer | Download and run the installer |
 
+The macOS image is produced by `app/scripts/make_dmg.sh` and the Windows setup by
+`tools/build-installer.ps1` with `installer/OpenMeeting.nsi`.
+
 Release artifacts are published on the [releases page](https://github.com/yravg/OpenMeeting/releases) and are
 built by `.github/workflows/release.yml` on every tag: a DMG on macOS and an NSIS setup executable on Windows.
 
@@ -102,6 +105,15 @@ bash scripts/package_macos_app.sh      # -> app/dist/OpenMeeting.app
 bash scripts/make_dmg.sh                # -> app/dist/OpenMeeting-<version>-aarch64.dmg
 bash scripts/smoke_test_bundle.sh       # drives the packaged app over its real IPC channel
 ```
+
+The Windows setup is built on Windows with NSIS:
+
+```powershell
+powershell -File tools\build-installer.ps1     # -> app\dist\OpenMeeting-Setup-<version>.exe
+```
+
+`installer/OpenMeeting.nsi` and `tools/build-installer.ps1` must always agree on the product name, the version
+source and the output file name, and a test enforces that.
 
 The local engines are optional at runtime and are discovered automatically when present:
 

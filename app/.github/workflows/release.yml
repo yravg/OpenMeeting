@@ -1,0 +1,123 @@
+name: Release Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS DMG (aarch64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Rust and DOM verification checks
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --all-targets
+          cargo build
+          node --test tests/dom.test.mjs
+
+      - name: Build release binary and package macOS DMG
+        run: |
+          RUSTFLAGS="--remap-path-prefix=$HOME=/home" cargo build --release
+          bash scripts/package_macos_app.sh
+          bash scripts/make_dmg.sh
+          bash scripts/smoke_test_bundle.sh
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmeeting-macos-dmg
+          path: dist/OpenMeeting-*-aarch64.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows NSIS Setup (x86_64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install NSIS (makensis)
+        shell: pwsh
+        run: choco install nsis -y
+
+      - name: Run Rust and DOM verification checks
+        shell: pwsh
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --all-targets
+          cargo build
+          node --test tests/dom.test.mjs
+
+      - name: Build release executable and Windows NSIS installer
+        shell: pwsh
+        run: pwsh -File tools/build-installer.ps1
+
+      - name: Upload Windows Setup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmeeting-windows-setup
+          path: dist/OpenMeeting-Setup-*.exe
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Unsigned Release Assets
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Write workflow summary
+        run: |
+          {
+            echo "## OpenMeeting Installers (Unsigned)"
+            echo ""
+            echo "Note: Both the macOS \`.dmg\` and Windows \`.exe\` setup installers are **unsigned** (no signing secrets are required to build)."
+            echo ""
+            ls -lh release-assets/
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release assets on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG" release-assets/OpenMeeting-*-aarch64.dmg release-assets/OpenMeeting-Setup-*.exe \
+            --title "OpenMeeting $TAG" \
+            --notes "Unsigned OpenMeeting installers for macOS (aarch64 DMG) and Windows (NSIS EXE setup). Rebuilt from the MIT-licensed Meetily." \
+            || gh release upload "$TAG" release-assets/OpenMeeting-*-aarch64.dmg release-assets/OpenMeeting-Setup-*.exe --clobber
