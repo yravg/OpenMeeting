@@ -15,16 +15,28 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import os from "node:os";
 
-const APP_DIR =
-  process.env.APP_DIR ?? "/Users/ricodmarlon/Documents/Craft Anything/meetily-pro/app";
-const BIN = path.join(
-  APP_DIR,
-  "dist/Meetily Pro Rebuild.app/Contents/MacOS/MeetilyProRebuild"
-);
+const REPO_DIR = path.dirname(path.dirname(new URL(import.meta.url).pathname));
+const APP_DIR = process.env.APP_DIR ?? path.join(REPO_DIR, "app");
 const HTML = path.join(APP_DIR, "web/index.html");
 const DATA_DIR =
-  process.env.DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "meetily-harness-"));
+  process.env.DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "openmeeting-harness-"));
 const PORT = Number(process.env.PORT ?? 0);
+
+let BUNDLE = "";
+for (const candidate of ["OpenMeeting.app", "Meetily Pro Rebuild.app"]) {
+  const p = path.join(APP_DIR, "dist", candidate);
+  if (fs.existsSync(p)) {
+    BUNDLE = p;
+    break;
+  }
+}
+if (!BUNDLE) {
+  console.error(`no packaged app found under ${path.join(APP_DIR, "dist")}`);
+  process.exit(1);
+}
+const BIN = ["OpenMeeting", "MeetilyProRebuild"]
+  .map((n) => path.join(BUNDLE, "Contents/MacOS", n))
+  .find((p) => fs.existsSync(p));
 
 if (!fs.existsSync(BIN)) {
   console.error(`missing packaged binary: ${BIN}`);

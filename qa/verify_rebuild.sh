@@ -4,11 +4,17 @@
 # that the app produced real, persisted, playable results.
 set -uo pipefail
 
-APP_DIR="${APP_DIR:-/Users/ricodmarlon/Documents/Craft Anything/meetily-pro/app}"
-BIN="$APP_DIR/dist/Meetily Pro Rebuild.app/Contents/MacOS/MeetilyProRebuild"
-FIXTURES="${FIXTURES:-$HOME/Library/Application Support/MeetilyProRebuild/fixtures}"
-WHISPER_BIN="${WHISPER_BIN:-$HOME/Library/Application Support/MeetilyProRebuild/whisper/whisper-cli}"
-MODEL_DIR="${MODEL_DIR:-$HOME/Library/Application Support/MeetilyProRebuild/models}"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_DIR="${APP_DIR:-$REPO_DIR/app}"
+BUNDLE=""
+for candidate in "$APP_DIR/dist/OpenMeeting.app" "$APP_DIR/dist/Meetily Pro Rebuild.app"; do
+  [ -d "$candidate" ] && BUNDLE="$candidate" && break
+done
+BIN="$BUNDLE/Contents/MacOS/OpenMeeting"
+[ -x "$BIN" ] || BIN="$BUNDLE/Contents/MacOS/MeetilyProRebuild"
+FIXTURES="${FIXTURES:-$HOME/Library/Application Support/OpenMeeting/fixtures}"
+WHISPER_BIN="${WHISPER_BIN:-$HOME/Library/Application Support/OpenMeeting/whisper/whisper-cli}"
+MODEL_DIR="${MODEL_DIR:-$HOME/Library/Application Support/OpenMeeting/models}"
 
 PASS=0; FAIL=0
 ok()   { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }

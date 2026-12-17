@@ -1,6 +1,6 @@
-# Meetily Pro (v1.11.2) — Decompiled & Disassembled Mechanics
+# Reference mechanics (Meetily Pro v1.11.2) — extracted constants and behaviour
 
-Extracted by disassembling `/Users/ricodmarlon/Applications/Meetily Pro.app/Contents/MacOS/MeetilyPro` (Mach-O arm64, unstripped Rust/Tauri binary) with `objdump`/`nm`/`otool`, inspecting `__TEXT,__const` data, and reading bundled resources (`Contents/Resources/templates/*.json`, `Contents/Resources/resources/models/diarization/manifest.json`).
+Extracted by disassembling ``Meetily Pro.app/Contents/MacOS/MeetilyPro` (the installed v1.11.2 reference app)` (Mach-O arm64, unstripped Rust/Tauri binary) with `objdump`/`nm`/`otool`, inspecting `__TEXT,__const` data, and reading bundled resources (`Contents/Resources/templates/*.json`, `Contents/Resources/resources/models/diarization/manifest.json`).
 
 ---
 

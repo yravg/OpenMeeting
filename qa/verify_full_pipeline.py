@@ -10,16 +10,22 @@ import subprocess
 import sys
 import tempfile
 
-APP_DIR = os.environ.get(
-    "APP_DIR", "/Users/ricodmarlon/Documents/Craft Anything/meetily-pro/app"
-)
-BIN = os.path.join(
-    APP_DIR, "dist/Meetily Pro Rebuild.app/Contents/MacOS/MeetilyProRebuild"
-)
-FIX = os.path.expanduser(
-    "~/Library/Application Support/MeetilyProRebuild/fixtures"
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP_DIR = os.environ.get("APP_DIR", os.path.join(REPO_DIR, "app"))
+FIX = os.environ.get(
+    "FIXTURES", os.path.expanduser("~/Library/Application Support/OpenMeeting/fixtures")
 )
 SPEECH = os.path.join(FIX, "sp_LDC93S1.wav")
+
+BUNDLE = ""
+for candidate in ("OpenMeeting.app", "Meetily Pro Rebuild.app"):
+    path = os.path.join(APP_DIR, "dist", candidate)
+    if os.path.isdir(path):
+        BUNDLE = path
+        break
+BIN = os.path.join(BUNDLE, "Contents/MacOS/OpenMeeting")
+if not os.access(BIN, os.X_OK):
+    BIN = os.path.join(BUNDLE, "Contents/MacOS/MeetilyProRebuild")
 
 results = []
 
