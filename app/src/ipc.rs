@@ -1887,7 +1887,12 @@ impl AppController {
                     .position(|x| x.id == pid)
                 {
                     let removed = self.data.summary.connected_providers.remove(pos);
-                    self.secrets.provider_api_keys.remove(&removed.provider);
+                    if let Some(old_key) = self.secrets.provider_api_keys.remove(&removed.provider)
+                    {
+                        if self.secrets.summary_api_key.as_deref() == Some(old_key.as_str()) {
+                            self.secrets.summary_api_key = None;
+                        }
+                    }
                     if let Err(e) = self.persist() {
                         return self.err_resp(id, e);
                     }

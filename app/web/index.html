@@ -1559,6 +1559,13 @@ function toggleProviderMenu(pid) {
   renderMain();
 }
 
+function openConnectProviderModal(provider) {
+  if (provider) ui.connectProviderDefault = provider;
+  ui.showConnectProviderModal = true;
+  ui.openProviderMenuId = null;
+  renderModal();
+}
+
 function addQuickLanguage() {
   const sel = document.getElementById('sel-add-lang');
   if (!sel || !sel.value) return;
@@ -1570,14 +1577,53 @@ function addQuickLanguage() {
   }
 }
 
+const MODELS_PAGE_PROVIDER_ORDER = ['Built-in AI', 'Ollama', 'Claude', 'OpenAI', 'Groq', 'OpenRouter', 'Custom'];
+
 function renderModelsPage() {
-  const { data, llama, whisper } = ui.snapshot;
+  const { data, llama, whisper, ollama } = ui.snapshot;
   const s = data.summary;
   const t = data.transcription;
-  const providers = s.connected_providers || [];
+  const connectedList = s.connected_providers || [];
+
+  const allProviders = MODELS_PAGE_PROVIDER_ORDER.map(name => {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const found = connectedList.find(
+      p => p.provider.toLowerCase() === name.toLowerCase() || (name === 'Built-in AI' && p.provider === 'Built-in AI (Local LLM)')
+    );
+    if (found && found.connected) {
+      let acct = found.account_label;
+      if (name === 'Built-in AI' && !acct) acct = 'Local GGUF Runtime (Offline)';
+      if (name === 'Ollama') acct = s.ollama_endpoint || found.endpoint || 'http://localhost:11434';
+      if (name === 'Custom' && !acct) acct = s.custom_endpoint || found.endpoint || 'Custom endpoint';
+      return {
+        id: found.id,
+        provider: name,
+        display_name: name,
+        account_label: acct,
+        default_model: found.default_model || (SUMMARY_PROVIDERS[name] || [s.model])[0],
+        usage_percent: found.usage_percent || 0,
+        usage_label: found.usage_label || '0%',
+        connected: true,
+      };
+    }
+    return {
+      id: `prov-${slug}`,
+      provider: name,
+      display_name: name,
+      account_label: name === 'Custom' && s.custom_endpoint ? `${s.custom_endpoint} · Not connected` : 'Not connected',
+      default_model: (SUMMARY_PROVIDERS[name] || [''])[0],
+      usage_percent: 0,
+      usage_label: '0%',
+      connected: false,
+    };
+  });
+
+  const firstUnconnected = (allProviders.find(p => !p.connected) || { provider: 'OpenAI' }).provider;
+
   const summaryModelChoices = [...new Set([
     ...(llama?.installed_models || []).map(m => m.name),
-    ...providers.map(p => p.default_model),
+    ...(ollama?.models || []),
+    ...connectedList.map(p => p.default_model),
     s.model,
     s.light_model,
     'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
@@ -1621,12 +1667,12 @@ function renderModelsPage() {
 
     <div class="card" id="models-providers-list">
       <div class="card-title">Providers</div>
-      ${providers.map(p => {
+      ${allProviders.map(p => {
         const meta = REFERENCE_SUMMARY_PROVIDERS.find(x => x.id === p.provider) || { icon: '◈' };
         const menuOpen = ui.openProviderMenuId === p.id;
         const ipcProv = p.provider === 'Built-in AI' ? 'Built-in AI (Local LLM)' : p.provider;
         return `
-        <div class="toggle-row" data-provider-row="${esc(p.id)}" style="flex-direction:column;align-items:stretch;gap:8px;">
+        <div class="toggle-row" data-provider-row="${esc(p.id)}" data-provider-name="${esc(p.provider)}" data-provider-connected="${p.connected ? 'true' : 'false'}" style="flex-direction:column;align-items:stretch;gap:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
             <div style="display:flex;align-items:center;gap:10px;">
               <div style="width:30px;height:30px;border-radius:8px;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;font-size:14px;">${meta.icon}</div>
@@ -1640,20 +1686,20 @@ function renderModelsPage() {
                 <div class="vu-track" style="width:60px;"><div class="vu-fill" style="width:${p.usage_percent || 0}%"></div></div>
                 <span class="mono" style="font-size:11px;">${esc(p.usage_label || '0%')}</span>
               </div>
-              <button class="btn btn-outline btn-sm" id="btn-provider-menu-${esc(p.id)}" onclick="ui.openProviderMenuId=ui.openProviderMenuId==='${esc(p.id)}'?null:'${esc(p.id)}';renderMain()">…</button>
+              <button class="btn btn-outline btn-sm" id="btn-provider-menu-${esc(p.id)}" onclick="toggleProviderMenu('${esc(p.id)}')">…</button>
             </div>
           </div>
           ${menuOpen ? `
             <div id="provider-menu-${esc(p.id)}" style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;padding-top:4px;">
               <button class="btn btn-outline btn-sm" onclick="ui.connectProviderDefault='${esc(p.provider)}';ui.showConnectProviderModal=true;ui.openProviderMenuId=null;renderModal()">Configure</button>
-              <button class="btn btn-outline btn-sm" onclick="ui.openProviderMenuId=null;callIpc('set_default_models',{provider:'${esc(ipcProv)}',default_model:'${esc(p.default_model)}'})">Set as default</button>
-              <button class="btn btn-outline btn-sm" onclick="ui.openProviderMenuId=null;callIpc('set_default_models',{light_model:'${esc(p.default_model)}'})">Set as light model</button>
-              <button class="btn btn-danger btn-sm" onclick="ui.openProviderMenuId=null;callIpc('remove_provider',{id:'${esc(p.id)}'})">Remove provider</button>
+              <button class="btn btn-outline btn-sm" ${p.connected ? '' : 'disabled'} onclick="ui.openProviderMenuId=null;callIpc('set_default_models',{provider:'${esc(ipcProv)}',default_model:'${esc(p.default_model)}'})">Set as default</button>
+              <button class="btn btn-outline btn-sm" ${p.connected ? '' : 'disabled'} onclick="ui.openProviderMenuId=null;callIpc('set_default_models',{light_model:'${esc(p.default_model)}'})">Set as light model</button>
+              ${p.connected ? `<button class="btn btn-danger btn-sm" onclick="ui.openProviderMenuId=null;callIpc('remove_provider',{id:'${esc(p.id)}'})">Remove provider</button>` : ''}
             </div>` : ''}
         </div>`;
       }).join('')}
       <div style="padding-top:10px;">
-        <button class="btn btn-outline btn-sm" id="btn-connect-provider" style="width:100%;justify-content:center;" onclick="ui.showConnectProviderModal=true;renderModal()">+ Connect</button>
+        <button class="btn btn-outline btn-sm" id="btn-connect-provider" style="width:100%;justify-content:center;" onclick="ui.connectProviderDefault='${esc(firstUnconnected)}';ui.showConnectProviderModal=true;renderModal()">+ Connect</button>
       </div>
     </div>
   </div></div>`;

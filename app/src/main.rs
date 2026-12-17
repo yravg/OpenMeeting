@@ -1937,4 +1937,79 @@ Current thread 0x00000001e3f22c00 (most recent call first):
         assert_eq!(ctrl.data.summary.model, "claude-sonnet-4-20250514");
         assert_eq!(ctrl.data.transcription.model_tier, "Lightning");
     }
+
+    #[test]
+    fn provider_connect_stores_key_in_0600_secrets_not_state_and_remove_clears_it() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        let raw_key = "sk-proj-round13-topsecret-556677";
+
+        let conn = ctrl.handle_request(IpcRequest {
+            id: 120,
+            cmd: "connect_provider".into(),
+            payload: json!({
+                "provider": "OpenAI",
+                "account_label": "ops@company.local",
+                "api_key": raw_key,
+                "model": "gpt-4o-mini"
+            }),
+        });
+        assert!(conn.ok);
+        let pid = conn
+            .result
+            .as_ref()
+            .and_then(|v| v.get("provider_id"))
+            .and_then(|v| v.as_str())
+            .expect("provider_id")
+            .to_string();
+
+        let state_raw = std::fs::read_to_string(state_file_path(tmp.path())).expect("read state");
+        let secrets_raw =
+            std::fs::read_to_string(secrets_file_path(tmp.path())).expect("read secrets");
+        assert!(
+            !state_raw.contains(raw_key),
+            "API key must NEVER be stored in state.json"
+        );
+        assert!(
+            secrets_raw.contains(raw_key),
+            "API key must be stored in secrets.json"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(secrets_file_path(tmp.path()))
+                .expect("secrets meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "secrets.json must keep mode 0600 after connect"
+            );
+        }
+
+        // Removing the provider clears the key from secrets.json and preserves mode 0600
+        let rem = ctrl.handle_request(IpcRequest {
+            id: 121,
+            cmd: "remove_provider".into(),
+            payload: json!({ "id": pid }),
+        });
+        assert!(rem.ok);
+        let secrets_after =
+            std::fs::read_to_string(secrets_file_path(tmp.path())).expect("read secrets after");
+        assert!(
+            !secrets_after.contains(raw_key),
+            "Removing provider must clear its API key from secrets.json"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(secrets_file_path(tmp.path()))
+                .expect("secrets meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "secrets.json must keep mode 0600 after remove");
+        }
+    }
 }

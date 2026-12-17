@@ -288,8 +288,26 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(modelsHtml.includes('Light model'), 'Models page must render Light model row');
     assert.ok(modelsHtml.includes('Transcription model'), 'Models page must render Transcription model row');
     assert.ok(modelsHtml.includes('id="models-providers-list"'), 'Models page must render Providers list');
+    for (const provName of ['Built-in AI', 'Ollama', 'Claude', 'OpenAI', 'Groq', 'OpenRouter', 'Custom']) {
+      assert.ok(modelsHtml.includes(`data-provider-name="${provName}"`), `Models page must render row for ${provName}`);
+    }
+    assert.ok(modelsHtml.includes('Local GGUF Runtime (Offline)'), 'Built-in AI row must show local runtime label');
+    assert.ok(modelsHtml.includes('http://localhost:11434'), 'Ollama row must show real endpoint');
+    assert.ok(modelsHtml.includes('Not connected'), 'Unconnected providers must show truthful Not connected label');
     assert.ok(modelsHtml.includes('0%'), 'Providers must show 0% real usage (never invented)');
     assert.ok(modelsHtml.includes('id="btn-connect-provider"'), 'Models page must render + Connect button');
+
+    // Open overflow menu for an UNCONNECTED provider (Claude) -> Configure enabled, Set as default & Set as light model disabled, NO Remove provider
+    sandbox.toggleProviderMenu('prov-claude');
+    const unconnectedMenuHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(unconnectedMenuHtml.includes('id="provider-menu-prov-claude"'), 'Unconnected provider overflow menu must open');
+    assert.ok(unconnectedMenuHtml.includes('Configure'), 'Unconnected menu must offer Configure');
+    assert.ok(unconnectedMenuHtml.includes('disabled onclick="ui.openProviderMenuId=null;callIpc(\'set_default_models\',{provider:\'Claude\''), 'Unconnected Set as default must be disabled');
+    assert.ok(!unconnectedMenuHtml.includes("remove_provider',{id:'prov-claude'}"), 'Unconnected provider must NOT show Remove provider');
+
+    // Verify + Connect opens the connect modal
+    sandbox.openConnectProviderModal('OpenAI');
+    assert.ok(document.getElementById('modal-slot').innerHTML.includes('id="connect-provider-modal"'), '+ Connect must open connect-provider-modal');
 
     // Connect a new OpenAI provider with an API key -> key stored in 0600 secrets, never leaked in snapshot
     const fakeKey = 'sk-test-round12-secret-998877';
