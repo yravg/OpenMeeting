@@ -148,8 +148,20 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
 
     const navHtmlSimple = document.getElementById('sidebar-nav').innerHTML;
     assert.ok(navHtmlSimple.includes('Home'));
+    assert.ok(!navHtmlSimple.includes('nav-pill'), 'Home must NOT show a count badge in Simple mode');
     assert.ok(!navHtmlSimple.includes('Speaker Profiles'), 'Simple mode must hide Speaker Profiles');
     assert.ok(!navHtmlSimple.includes('Integrations & API'), 'Simple mode must hide Integrations & API');
+
+    // Verify Home is a distinct live/home workspace separate from Meeting Notes
+    const homeHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(homeHtml.includes('id="home-workspace"'), 'Default view must be distinct Home workspace');
+
+    // Click a meeting in Meeting Notes -> opens Meeting Detail with exact 'AI Summary' and 'Transcript' (no count) tabs
+    await sandbox.selectMeeting(boot.snapshot.data.meetings[0].id);
+    const detailHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(detailHtml.includes('>AI Summary<'), 'Meeting detail must show AI Summary tab');
+    assert.ok(detailHtml.includes('>Transcript<'), 'Transcript tab must not include segment count');
+    assert.ok(!detailHtml.includes('Transcript ('), 'Transcript tab must not have (N) suffix');
 
     // 2. Verify search input node stability (no caret loss)
     const searchInputBefore = document.getElementById('global-search-input');
@@ -240,9 +252,29 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     const impCancel = await sandbox.callIpc('import_audio_file', { path: sampleFile, simulate_cancel: true });
     assert.equal(impCancel.snapshot.active_job.cancelled, true);
 
-    // Delete created meeting
-    const del = await sandbox.callIpc('delete_meeting', { id: mid });
-    assert.ok(!del.snapshot.data.meetings.some(m => m.id === mid));
+    // 9.5 License reveal/copy explicit IPC: never leaks into snapshot, reveals real key on explicit action
+    const rawLicense = 'LOCAL-DOM-LICENSE-5511';
+    const saveLic = await sandbox.callIpc('update_pro_config', { license_key: rawLicense });
+    assert.equal(saveLic.ok, true);
+    assert.ok(!JSON.stringify(saveLic.snapshot).includes(rawLicense), 'Raw license key must not leak in snapshot');
+    sandbox.openSettingsTab('pro');
+    const proHiddenHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(!proHiddenHtml.includes(rawLicense), 'Raw key must stay hidden before explicit Reveal');
+    await sandbox.toggleRevealLicense();
+    const proRevealedHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(proRevealedHtml.includes(rawLicense), 'Explicit Reveal must display the real stored key');
+
+    // 10. Delete all meetings and verify zero-meeting empty state in Sidebar, Home, and Meeting Notes
+    const allIds = (await sandbox.callIpc('bootstrap', {})).snapshot.data.meetings.map(m => m.id);
+    for (const id of allIds) {
+      await sandbox.callIpc('delete_meeting', { id });
+    }
+    const sidebarEmpty = document.getElementById('sidebar-meetings').innerHTML;
+    assert.ok(sidebarEmpty.includes('sidebar-empty-state'), 'Sidebar must show empty state when 0 meetings');
+    sandbox.setNav('home');
+    assert.ok(document.getElementById('main-content').innerHTML.includes('home-empty-state'), 'Home must show empty state when 0 meetings');
+    sandbox.setNav('meetings');
+    assert.ok(document.getElementById('main-content').innerHTML.includes('meetings-empty-state'), 'Meeting Notes must show empty state when 0 meetings');
   } finally {
     ipc.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

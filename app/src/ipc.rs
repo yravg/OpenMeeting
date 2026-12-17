@@ -1004,14 +1004,47 @@ impl AppController {
                 }
                 if let Some(v) = p.get("license_key").and_then(Value::as_str) {
                     let t = v.trim();
-                    if !t.is_empty() {
-                        self.secrets.license_key = Some(t.to_string());
-                    }
+                    self.secrets.license_key = if t.is_empty() {
+                        None
+                    } else {
+                        Some(t.to_string())
+                    };
+                    self.data.pro.license_activated_on = if t.is_empty() {
+                        "Not activated".into()
+                    } else {
+                        Local::now().format("%Y-%m-%d").to_string()
+                    };
                 }
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);
                 }
                 self.ok_resp(id, None, None)
+            }
+
+            "reveal_license_key" => {
+                // Dedicated explicit user-action IPC: returns the real stored key ONLY in `result`,
+                // never in `snapshot` or `message`.
+                let key = self.secrets.license_key.clone();
+                self.ok_resp(id, None, Some(serde_json::json!({ "license_key": key })))
+            }
+
+            "copy_license_key" => {
+                // Dedicated explicit user-action IPC: copies the real stored key directly to
+                // clipboard without exposing it in snapshot or toast.
+                let Some(ref key) = self.secrets.license_key else {
+                    return self.err_resp(id, "No local license key is stored");
+                };
+                if key.trim().is_empty() {
+                    return self.err_resp(id, "No local license key is stored");
+                }
+                match copy_to_system_clipboard(key) {
+                    Ok(()) => self.ok_resp(
+                        id,
+                        Some("Copied stored local license key to clipboard".into()),
+                        None,
+                    ),
+                    Err(e) => self.err_resp(id, e),
+                }
             }
 
             "add_speaker_profile" => {

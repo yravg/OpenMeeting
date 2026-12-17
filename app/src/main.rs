@@ -471,4 +471,86 @@ mod tests {
         assert!(cancel.ok);
         assert!(cancel.snapshot.active_job.as_ref().unwrap().cancelled);
     }
+
+    #[test]
+    fn migrates_legacy_meetnote_dir_and_enforces_0600_secrets() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let legacy = base.path().join(LEGACY_DATA_DIR_NAME);
+        let mut legacy_ctrl = AppController::new(legacy.clone());
+        legacy_ctrl.handle_request(IpcRequest {
+            id: 1,
+            cmd: "set_ui_mode".into(),
+            payload: json!({ "mode": "full" }),
+        });
+        legacy_ctrl.handle_request(IpcRequest {
+            id: 2,
+            cmd: "update_pro_config".into(),
+            payload: json!({ "license_key": "LOCAL-TEST-KEY-9988" }),
+        });
+
+        let migrated = resolve_and_migrate_data_dir(base.path());
+        assert_eq!(migrated, base.path().join(DATA_DIR_NAME));
+        assert!(state_file_path(&migrated).exists());
+        assert!(secrets_file_path(&migrated).exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(secrets_file_path(&migrated))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "secrets.json must be 0600");
+        }
+
+        let migrated_ctrl = AppController::new(migrated.clone());
+        assert_eq!(migrated_ctrl.data.ui_mode, UiMode::Full);
+        assert!(migrated_ctrl
+            .data
+            .general
+            .recordings_location
+            .contains(DATA_DIR_NAME));
+        assert_eq!(
+            migrated_ctrl.secrets.license_key.as_deref(),
+            Some("LOCAL-TEST-KEY-9988")
+        );
+    }
+
+    #[test]
+    fn license_reveal_and_copy_never_leak_into_snapshot_or_logs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        let raw_key = "LOCAL-REBUILD-SECRET-7744";
+
+        let saved = ctrl.handle_request(IpcRequest {
+            id: 1,
+            cmd: "update_pro_config".into(),
+            payload: json!({ "license_key": raw_key }),
+        });
+        assert!(saved.ok);
+        let snap_json = serde_json::to_string(&saved.snapshot).unwrap();
+        assert!(
+            !snap_json.contains(raw_key),
+            "Raw key must never appear in snapshot"
+        );
+        assert!(saved.snapshot.data.pro.has_license_key);
+
+        let revealed = ctrl.handle_request(IpcRequest {
+            id: 2,
+            cmd: "reveal_license_key".into(),
+            payload: json!({}),
+        });
+        assert!(revealed.ok);
+        assert_eq!(
+            revealed
+                .result
+                .unwrap()
+                .get("license_key")
+                .and_then(serde_json::Value::as_str),
+            Some(raw_key)
+        );
+        let rev_snap = serde_json::to_string(&revealed.snapshot).unwrap();
+        assert!(!rev_snap.contains(raw_key));
+    }
 }

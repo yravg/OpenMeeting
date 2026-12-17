@@ -5,16 +5,73 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub const DATA_DIR_NAME: &str = "pro.meetily.rebuild";
+pub const LEGACY_DATA_DIR_NAME: &str = "pro.meetnote.rebuild";
+
+fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("create_dir_all failed: {e}"))?;
+    let entries = fs::read_dir(src).map_err(|e| format!("read_dir failed: {e}"))?;
+    for entry in entries.flatten() {
+        let sp = entry.path();
+        let dp = dst.join(entry.file_name());
+        if sp.is_dir() {
+            copy_dir_contents(&sp, &dp)?;
+        } else if !dp.exists() {
+            fs::copy(&sp, &dp).map_err(|e| format!("copy {} failed: {e}", sp.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolves `<base_dir>/pro.meetily.rebuild` and migrates any existing
+/// `<base_dir>/pro.meetnote.rebuild` folder on first launch without losing data,
+/// enforcing `0o600` permissions on `secrets.json`.
+pub fn resolve_and_migrate_data_dir(base_dir: &Path) -> PathBuf {
+    let target = base_dir.join(DATA_DIR_NAME);
+    let legacy = base_dir.join(LEGACY_DATA_DIR_NAME);
+
+    if legacy.exists()
+        && !state_file_path(&target).exists()
+        && copy_dir_contents(&legacy, &target).is_ok()
+    {
+        // Update recordings_location if it pointed inside legacy dir
+        let legacy_str = legacy.to_string_lossy().to_string();
+        let target_str = target.to_string_lossy().to_string();
+        let st_path = state_file_path(&target);
+        if let Ok(bytes) = fs::read(&st_path) {
+            if let Ok(mut data) = serde_json::from_slice::<AppData>(&bytes) {
+                if data.general.recordings_location.starts_with(&legacy_str) {
+                    data.general.recordings_location =
+                        data.general
+                            .recordings_location
+                            .replacen(&legacy_str, &target_str, 1);
+                    if let Ok(updated) = serde_json::to_vec_pretty(&data) {
+                        let _ = atomic_write_bytes(&st_path, &updated);
+                    }
+                }
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let sec = secrets_file_path(&target);
+            if sec.exists() {
+                let _ = fs::set_permissions(&sec, fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    let _ = fs::create_dir_all(&target);
+    target
+}
+
 pub fn resolve_data_dir() -> PathBuf {
     if let Ok(override_dir) = std::env::var("MEETNOTE_DATA_DIR") {
         let p = PathBuf::from(override_dir);
         let _ = fs::create_dir_all(&p);
         return p;
     }
-    let mut base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.push("pro.meetnote.rebuild");
-    let _ = fs::create_dir_all(&base);
-    base
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    resolve_and_migrate_data_dir(&base)
 }
 
 pub fn default_recordings_dir(data_dir: &Path) -> PathBuf {
@@ -107,11 +164,15 @@ pub fn sync_secret_flags(data: &mut AppData, secrets: &SecretsStore) {
 
     if let Some(ref k) = secrets.license_key {
         let t = k.trim();
+        data.pro.has_license_key = !t.is_empty();
+        data.pro.license_key_masked = redact_api_key(t);
         if !t.is_empty() {
-            data.pro.license_key_masked = redact_api_key(t);
-            data.pro.license_unlocked = true;
-            data.pro.license_status = "Active (Custom License Key)".into();
+            data.pro.license_status = "Local Build Key Saved (No vendor license emulated)".into();
         }
+    } else {
+        data.pro.has_license_key = false;
+        data.pro.license_key_masked.clear();
+        data.pro.license_status = "Local Build (No vendor license emulated)".into();
     }
 }
 

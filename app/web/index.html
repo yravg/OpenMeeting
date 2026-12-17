@@ -462,7 +462,7 @@ const ASR_PROVIDERS = {
 };
 
 const ui = {
-  nav: (window.__MEETNOTE_CLI && window.__MEETNOTE_CLI.nav) || 'meetings',
+  nav: (window.__MEETNOTE_CLI && window.__MEETNOTE_CLI.nav) || 'home',
   settingsTab: (window.__MEETNOTE_CLI && window.__MEETNOTE_CLI.tab) || 'general',
   meetingTab: 'summary', // Simple mode top tabs: 'summary' | 'transcript'
   globalSearch: '',
@@ -473,7 +473,7 @@ const ui = {
   showAbout: false,
   showIntegrationsModal: false,
   viewingTemplateId: null,
-  revealLicense: false,
+  revealedLicenseKey: null,
   showCaptureNotice: false,
   notesSessionActive: false,
   snapshot: null,
@@ -610,12 +610,11 @@ function renderSidebarNav() {
   const isFull = data.ui_mode === 'full';
   const nav = document.getElementById('sidebar-nav');
   let html = `
-    <div class="nav-item ${ui.nav === 'meetings' ? 'active' : ''}" data-nav="meetings" onclick="setNav('meetings')">
+    <div class="nav-item ${ui.nav === 'home' ? 'active' : ''}" data-nav="home" onclick="setNav('home')">
       <div class="nav-item-left">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
         <span>Home</span>
       </div>
-      <span class="nav-pill">${data.meetings.length}</span>
     </div>`;
   if (isFull) {
     html += `
@@ -659,6 +658,13 @@ function renderSidebarMeetings() {
     m.segments.some(s => s.text.toLowerCase().includes(q) || s.speaker_name.toLowerCase().includes(q))
   );
   const el = document.getElementById('sidebar-meetings');
+  if (!data.meetings.length) {
+    el.innerHTML = `<div id="sidebar-empty-state" style="padding:14px 10px;border:1px dashed var(--border);border-radius:8px;text-align:center;color:var(--fg-muted);font-size:12px;">
+      <div style="font-weight:600;color:var(--fg);margin-bottom:2px;">No meetings yet</div>
+      <div>Start a session or import audio below.</div>
+    </div>`;
+    return;
+  }
   if (!list.length) {
     el.innerHTML = '<div style="padding:12px 10px;font-size:12px;color:var(--fg-muted);">No matching meetings.</div>';
     return;
@@ -721,14 +727,85 @@ function renderSummaryBody(m, data) {
   return `<div class="doc-content">${renderMarkdown(m.summary.markdown)}</div>`;
 }
 
+function renderHomeWorkspace() {
+  const { data, capture } = ui.snapshot;
+  const activeMeeting = currentMeeting();
+  return `<div class="page-wrap"><div class="page-inner" id="home-workspace">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;">
+      <div>
+        <div class="page-title">Home — Live Recording & Notes</div>
+        <div class="page-desc" style="margin-bottom:0;">Start a live notes session, import an audio/video file, or jump into a recent meeting from Meeting Notes.</div>
+      </div>
+      <span class="meta-pill ${ui.notesSessionActive ? 'amber' : 'green'}">${ui.notesSessionActive ? 'Notes Session Active' : 'Ready'}</span>
+    </div>
+
+    <div class="card" style="margin-top:14px;background:var(--amber-soft);border-color:var(--border);">
+      <div style="font-size:12.5px;color:var(--amber-text);font-weight:600;margin-bottom:4px;">Audio Capture & Model Status</div>
+      <div style="font-size:12.5px;color:var(--amber-text);">${esc(capture.status_message)}</div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <div>
+          <div class="card-title" style="margin-bottom:2px;">Recording Controls</div>
+          <div style="font-size:12px;color:var(--fg-muted);">Shortcut: ${esc(data.recordings.custom_shortcut)} • Engine: ${esc(data.transcription.provider)} (${esc(data.transcription.model)})</div>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn btn-record btn-sm" id="home-btn-record" onclick="toggleRecordingFlow()">${ui.notesSessionActive ? 'Stop Session' : 'Start Recording'}</button>
+          <button class="btn btn-import btn-sm" onclick="callIpc('import_audio_file',{})">Import Audio</button>
+          <button class="btn btn-outline btn-sm" onclick="openSettingsTab('recordings')">Audio Settings</button>
+        </div>
+      </div>
+
+      ${activeMeeting && ui.notesSessionActive ? `
+        <div style="border-top:1px solid var(--border-soft);padding-top:12px;">
+          <div style="font-size:12.5px;font-weight:600;margin-bottom:8px;">Live Notes — ${esc(activeMeeting.title)}</div>
+          <div id="home-live-turns" style="max-height:220px;overflow-y:auto;margin-bottom:10px;">${renderTranscriptList(activeMeeting)}</div>
+          <div style="display:flex;gap:8px;">
+            <input id="home-seg-input" class="input" style="flex:1;" placeholder="Type a live meeting note (custom words applied automatically)..." />
+            <button class="btn btn-primary btn-sm" onclick="submitHomeSegment('${esc(activeMeeting.id)}')">Add Note</button>
+          </div>
+        </div>` : `
+        <div style="border-top:1px solid var(--border-soft);padding-top:12px;font-size:12.5px;color:var(--fg-muted);">
+          Click <strong>Start Recording</strong> to open a live notes-only session, or select any saved meeting under <strong>Meeting Notes</strong> in the sidebar.
+        </div>`}
+    </div>
+
+    ${data.meetings.length === 0 ? `
+      <div class="card" id="home-empty-state" style="text-align:center;padding:34px 20px;">
+        <div style="font-size:16px;font-weight:700;margin-bottom:6px;">No meetings recorded yet</div>
+        <div style="font-size:13px;color:var(--fg-muted);margin-bottom:16px;">Start your first notes session or import an existing WAV, MP3, M4A, or MP4 file to inspect metadata and generate structured summaries.</div>
+        <div style="display:flex;justify-content:center;gap:8px;">
+          <button class="btn btn-record btn-sm" onclick="toggleRecordingFlow()">Start Recording</button>
+          <button class="btn btn-import btn-sm" onclick="callIpc('import_audio_file',{})">Import Audio</button>
+        </div>
+      </div>` : `
+      <div class="card">
+        <div class="card-title">Recent Meeting Notes</div>
+        ${data.meetings.slice(0, 5).map(m => `
+          <div class="toggle-row">
+            <div>
+              <strong>${esc(m.title)}</strong>
+              <div style="font-size:12px;color:var(--fg-muted);">${esc(m.created_at)} • ${fmtDur(m.duration_seconds)} • ${m.segments.length} lines</div>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="selectMeeting('${esc(m.id)}')">Open</button>
+          </div>
+        `).join('')}
+      </div>`}
+  </div></div>`;
+}
+
 function renderMeetingWorkspace() {
   const data = ui.snapshot.data;
   const m = currentMeeting();
   if (!m) {
-    return `<div class="page-wrap"><div class="page-inner"><div class="card">
-      <div class="card-title">No meetings yet</div>
-      <p style="color:var(--fg-muted);margin-bottom:12px;">Create a meeting note or import an audio file to get started.</p>
-      <button class="btn btn-primary btn-sm" onclick="callIpc('create_meeting',{})">New Meeting Note</button>
+    return `<div class="page-wrap"><div class="page-inner"><div class="card" id="meetings-empty-state" style="text-align:center;padding:42px 24px;">
+      <div style="font-size:17px;font-weight:700;margin-bottom:6px;">No meetings yet</div>
+      <p style="color:var(--fg-muted);margin-bottom:16px;font-size:13px;">Your Meeting Notes list is empty. Start a new notes session or import an audio/video file to get started.</p>
+      <div style="display:flex;justify-content:center;gap:8px;">
+        <button class="btn btn-record btn-sm" onclick="toggleRecordingFlow()">Start Recording</button>
+        <button class="btn btn-import btn-sm" onclick="callIpc('import_audio_file',{})">Import Audio</button>
+      </div>
     </div></div></div>`;
   }
 
@@ -782,7 +859,7 @@ function renderMeetingWorkspace() {
         ${isSimple ? `
           <div class="segmented" role="tablist">
             <button class="seg-btn ${ui.meetingTab === 'summary' ? 'active' : ''}" data-meeting-tab="summary" onclick="ui.meetingTab='summary';renderMain()">AI Summary</button>
-            <button class="seg-btn ${ui.meetingTab === 'transcript' ? 'active' : ''}" data-meeting-tab="transcript" onclick="ui.meetingTab='transcript';renderMain()">Transcript (${m.segments.length})</button>
+            <button class="seg-btn ${ui.meetingTab === 'transcript' ? 'active' : ''}" data-meeting-tab="transcript" onclick="ui.meetingTab='transcript';renderMain()">Transcript</button>
           </div>` : ''}
       </div>
       <div class="meta-row">
@@ -1058,27 +1135,32 @@ function renderSettingsView() {
       </div>
 
       <div class="card">
-        <div class="card-title">License & Plan</div>
+        <div class="card-title">Local Build License (Independent Recreation)</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">This is an independent local build; no third-party vendor license is emulated or validated. You may optionally store a local key in the 0600 secrets file.</div>
         <div class="toggle-row">
           <div>
-            <strong>License Key</strong>
-            <div class="mono" style="margin-top:2px;">${ui.revealLicense ? esc(p.license_key_masked) + ' (stored safely)' : esc(p.license_key_masked)}</div>
+            <strong>Stored Local Key</strong>
+            <div class="mono" id="license-key-display" style="margin-top:2px;">${ui.revealedLicenseKey !== null ? esc(ui.revealedLicenseKey) : (p.has_license_key ? esc(p.license_key_masked) : 'No local key stored')}</div>
           </div>
           <div class="toolbar-group">
-            <button class="btn btn-outline btn-sm" onclick="ui.revealLicense=!ui.revealLicense;renderMain()">${ui.revealLicense ? 'Hide' : 'Reveal'}</button>
-            <button class="btn btn-outline btn-sm" onclick="callIpc('copy_to_clipboard',{text:'${esc(p.license_key_masked)}'})">Copy</button>
-            <button class="btn btn-primary btn-sm" onclick="callIpc('update_pro_config',{license_key:'MNP-LOCAL-PRO-UNLOCKED'})">${p.license_unlocked ? 'Unlocked' : 'Unlock'}</button>
+            <button class="btn btn-outline btn-sm" id="btn-reveal-license" onclick="toggleRevealLicense()" ${p.has_license_key ? '' : 'disabled'}>${ui.revealedLicenseKey !== null ? 'Hide' : 'Reveal'}</button>
+            <button class="btn btn-outline btn-sm" id="btn-copy-license" onclick="callIpc('copy_license_key',{})" ${p.has_license_key ? '' : 'disabled'}>Copy</button>
           </div>
         </div>
-        <div class="form-grid" style="margin-top:10px;font-size:12.5px;">
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <input id="inp-local-license" class="input" type="password" style="flex:1;" placeholder="Enter optional local build key to store in secrets.json..." />
+          <button class="btn btn-primary btn-sm" onclick="saveLocalLicenseKey()">Save Local Key</button>
+          ${p.has_license_key ? `<button class="btn btn-outline btn-sm" onclick="clearLocalLicenseKey()">Clear</button>` : ''}
+        </div>
+        <div class="form-grid" style="margin-top:12px;font-size:12.5px;">
           <div><span style="color:var(--fg-muted);">Status:</span> <strong>${esc(p.license_status)}</strong></div>
-          <div><span style="color:var(--fg-muted);">Generated:</span> ${esc(p.license_generated_on)}</div>
-          <div><span style="color:var(--fg-muted);">Activated:</span> ${esc(p.license_activated_on)}</div>
+          <div><span style="color:var(--fg-muted);">Build:</span> ${esc(p.license_generated_on)}</div>
+          <div><span style="color:var(--fg-muted);">Saved On:</span> ${esc(p.license_activated_on)}</div>
           <div><span style="color:var(--fg-muted);">Expiry:</span> ${esc(p.license_expiry)}</div>
         </div>
         <div class="meta-row" style="margin-top:12px;">
-          <span class="meta-pill green">Unlocked PRO: Speaker Diarization • Auto Detect • Parakeet • Custom Words • Integrations</span>
-          <span class="meta-pill">Free Tier: Local Whisper • Standard Notes • Markdown Export</span>
+          <span class="meta-pill green">Local Recreation Features: Speaker Diarization UI • Auto Detect Config • Parakeet Preset • Custom Words • Integrations</span>
+          <span class="meta-pill">Base Features: Local Notes • Templates • Markdown/JSON/TXT Export</span>
         </div>
       </div>`;
   } else {
@@ -1214,7 +1296,8 @@ function renderMain() {
 
   // Main content
   const el = document.getElementById('main-content');
-  if (ui.nav === 'meetings') el.innerHTML = renderMeetingWorkspace();
+  if (ui.nav === 'home') el.innerHTML = renderHomeWorkspace();
+  else if (ui.nav === 'meetings') el.innerHTML = renderMeetingWorkspace();
   else if (ui.nav === 'settings') el.innerHTML = renderSettingsView();
   else if (ui.nav === 'speakers') el.innerHTML = renderSpeakersPage();
   else if (ui.nav === 'templates') { ui.settingsTab = 'summary'; el.innerHTML = renderSettingsView(); }
@@ -1291,9 +1374,9 @@ function renderAll() {
 }
 
 // Actions
-function setNav(n) { ui.nav = n; renderAll(); }
-function openSettingsTab(tab) { ui.nav = 'settings'; ui.settingsTab = tab; renderAll(); }
-function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; callIpc('select_meeting', { id }); }
+function setNav(n) { ui.nav = n; if (n !== 'settings') ui.revealedLicenseKey = null; renderAll(); }
+function openSettingsTab(tab) { ui.nav = 'settings'; ui.settingsTab = tab; ui.revealedLicenseKey = null; renderAll(); }
+function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; ui.revealedLicenseKey = null; return callIpc('select_meeting', { id }); }
 function toggleEditSeg(id) { ui.editingSegId = ui.editingSegId === id ? null : id; renderTranscriptSlot(); }
 function onMeetingSearchInput(val) { ui.meetingSearch = val; renderTranscriptSlot(); }
 function toggleRecordingFlow() {
@@ -1305,11 +1388,41 @@ function toggleRecordingFlow() {
   }
   ui.notesSessionActive = true;
   ui.showCaptureNotice = true;
-  ui.nav = 'meetings';
-  ui.meetingTab = 'transcript';
+  ui.nav = 'home';
   callIpc('create_meeting', {});
 }
 function startMeetingFlow() { toggleRecordingFlow(); }
+function submitHomeSegment(mid) {
+  const inp = document.getElementById('home-seg-input');
+  if (!inp || !inp.value.trim()) return;
+  const text = inp.value.trim();
+  inp.value = '';
+  callIpc('add_transcript_segment', { meeting_id: mid, text });
+}
+async function toggleRevealLicense() {
+  if (ui.revealedLicenseKey !== null) {
+    ui.revealedLicenseKey = null;
+    renderMain();
+    return;
+  }
+  const resp = await callIpc('reveal_license_key', {});
+  if (resp && resp.ok && resp.result && resp.result.license_key) {
+    ui.revealedLicenseKey = resp.result.license_key;
+    renderMain();
+  }
+}
+function saveLocalLicenseKey() {
+  const inp = document.getElementById('inp-local-license');
+  if (!inp || !inp.value.trim()) return;
+  const key = inp.value.trim();
+  inp.value = '';
+  ui.revealedLicenseKey = null;
+  callIpc('update_pro_config', { license_key: key });
+}
+function clearLocalLicenseKey() {
+  ui.revealedLicenseKey = null;
+  callIpc('update_pro_config', { license_key: '' });
+}
 function submitNewSegment(mid) {
   const inp = document.getElementById('new-seg-input');
   if (!inp || !inp.value.trim()) return;
