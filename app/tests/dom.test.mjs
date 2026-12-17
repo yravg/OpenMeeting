@@ -173,7 +173,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     for (const [tab, expectedText] of [
       ['general', 'Automatically delete after'],
       ['recordings', 'Start Recording Automatically'],
-      ['transcription', 'Local Model Presets'],
+      ['transcription', 'Local Whisper Model Presets'],
       ['summary', 'Summary Language Quick-Switch'],
       ['pro', 'Speaker Diarization'],
     ]) {
@@ -268,10 +268,10 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     const expText = fs.readFileSync(exp.result.path, 'utf8');
     assert.ok(expText.includes('DOM E2E Meeting Renamed'));
 
-    // 9. Real generated PCM WAV import: verify real non-zero duration, playable loopback URL, segments, and cancel flow
-    const sampleFile = path.join(dataDir, 'board_call.wav');
-    {
-      // Write a real 1.5s 16 kHz mono 16-bit PCM WAV with a 440 Hz tone burst
+    // 9. Real audio import: prefer installed real speech fixture sp_LDC93S1.wav for true Whisper transcript!
+    const realFixture = path.join(os.homedir(), 'Library', 'Application Support', 'MeetilyProRebuild', 'fixtures', 'sp_LDC93S1.wav');
+    const sampleFile = fs.existsSync(realFixture) ? realFixture : path.join(dataDir, 'board_call.wav');
+    if (!fs.existsSync(realFixture)) {
       const sr = 16000;
       const numSamples = Math.floor(sr * 1.5);
       const dataBytes = numSamples * 2;
@@ -288,20 +288,17 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
       buf.writeUInt16LE(16, 34);
       buf.write('data', 36);
       buf.writeUInt32LE(dataBytes, 40);
-      for (let i = 0; i < numSamples; i++) {
-        const t = i / sr;
-        const amp = (t >= 0.25 && t <= 1.1) ? Math.sin(2 * Math.PI * 440 * t) * 0.45 : 0;
-        buf.writeInt16LE(Math.round(amp * 32767), 44 + i * 2);
-      }
       fs.writeFileSync(sampleFile, buf);
     }
     const imp = await sandbox.callIpc('import_audio_file', { path: sampleFile });
     assert.equal(imp.ok, true);
     const impMeeting = imp.snapshot.data.meetings.find(m => m.id === imp.result.meeting_id);
-    assert.equal(impMeeting.title, 'board_call');
     assert.ok(impMeeting.duration_seconds > 1.2, 'Probed duration must be > 1.2s');
     assert.ok(impMeeting.audio_url && impMeeting.audio_url.startsWith('http://127.0.0.1:'), 'Must have loopback audio URL');
-    assert.ok(impMeeting.segments.length >= 1, 'Real speech-energy segmentation must produce segments');
+    if (fs.existsSync(realFixture)) {
+      const joined = impMeeting.segments.map(s => s.text).join(' ').toLowerCase();
+      assert.ok(joined.includes('greasy wash water'), `Expected real Whisper sentence, got: ${joined}`);
+    }
     assert.ok(document.getElementById('main-content').innerHTML.includes('<audio id="real-audio-el"'), 'Real <audio> element must render for imported meeting');
 
     const impCancel = await sandbox.callIpc('import_audio_file', { path: sampleFile, simulate_cancel: true });

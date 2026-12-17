@@ -39,7 +39,6 @@ pub struct TranscribedChunk {
 #[derive(Debug, Clone)]
 pub struct TranscriptionReport {
     pub chunks: Vec<TranscribedChunk>,
-    pub energy_intervals: Vec<SpeechInterval>,
     pub engine_note: String,
     pub used_speech_framework: bool,
 }
@@ -604,7 +603,6 @@ pub fn transcribe_audio_file(
             if !chunks_out.is_empty() {
                 return TranscriptionReport {
                     chunks: chunks_out,
-                    energy_intervals: intervals,
                     engine_note: format!(
                         "Transcribed with macOS Speech framework ({locale}, on-device preferred)."
                     ),
@@ -617,7 +615,6 @@ pub fn transcribe_audio_file(
             });
             return TranscriptionReport {
                 chunks: Vec::new(),
-                energy_intervals: intervals,
                 engine_note: reason,
                 used_speech_framework: false,
             };
@@ -629,7 +626,6 @@ pub fn transcribe_audio_file(
 
     TranscriptionReport {
         chunks: Vec::new(),
-        energy_intervals: intervals,
         engine_note: "Speech recognition helper unavailable on this platform.".into(),
         used_speech_framework: false,
     }

@@ -3,6 +3,7 @@ mod engine;
 mod gateway;
 mod ipc;
 mod models;
+mod whisper;
 
 use engine::resolve_data_dir;
 use ipc::{ensure_parent_dir, AppController, IpcRequest};
@@ -620,7 +621,6 @@ mod tests {
         assert_eq!(ctrl.data.meetings[0].title, "team_recording");
         assert!(ctrl.data.meetings[0].duration_seconds.unwrap_or(0.0) > 1.5);
         assert!(ctrl.data.meetings[0].audio_path.is_some());
-        assert!(!ctrl.data.meetings[0].segments.is_empty());
 
         // Cancel import flow
         let cancel = ctrl.handle_request(IpcRequest {
@@ -815,5 +815,127 @@ mod tests {
         );
         let rev_snap = serde_json::to_string(&revealed.snapshot).unwrap();
         assert!(!rev_snap.contains(raw_key));
+    }
+
+    #[test]
+    fn whisper_json_parser_maps_timestamps_and_text() {
+        let sample_json = br#"{
+            "transcription": [
+                {
+                    "timestamps": { "from": "00:00:00,000", "to": "00:00:02,920" },
+                    "text": " She had your dog suit in greasy wash water all year.",
+                    "tokens": [{ "p": 0.94 }, { "p": 0.98 }]
+                },
+                {
+                    "timestamps": { "from": "00:01:05,500", "to": "00:01:10,250" },
+                    "text": " Second utterance.",
+                    "tokens": []
+                }
+            ]
+        }"#;
+        let segs = crate::whisper::parse_whisper_json(sample_json, 120.0).expect("parse json");
+        assert_eq!(segs.len(), 2);
+        assert!((segs[0].start_sec - 120.0).abs() < 1e-3);
+        assert!((segs[0].end_sec - 122.92).abs() < 1e-3);
+        assert_eq!(
+            segs[0].text,
+            "She had your dog suit in greasy wash water all year."
+        );
+        assert!((segs[0].confidence - 0.96).abs() < 1e-3);
+        assert!((segs[1].start_sec - 185.5).abs() < 1e-3);
+        assert!((segs[1].end_sec - 190.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn chunking_covers_348s_file_with_no_gaps() {
+        let dur = 348.06;
+        let chunks = crate::whisper::plan_audio_chunks(dur, 120.0);
+        assert_eq!(chunks.len(), 3);
+        assert!((chunks[0].0 - 0.0).abs() < 1e-6);
+        assert!((chunks.last().unwrap().1 - dur).abs() < 1e-6);
+        for pair in chunks.windows(2) {
+            assert!(
+                (pair[0].1 - pair[1].0).abs() < 1e-6,
+                "Gap detected between {:?} and {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn whisper_readiness_reports_missing_binary_missing_model_and_ready_distinctly() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bin = tmp.path().join("whisper-cli");
+        let models = tmp.path().join("models");
+        std::fs::create_dir_all(&models).unwrap();
+
+        let r1 = crate::whisper::check_whisper_readiness(
+            &bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "ggml-tiny.en.bin",
+        );
+        assert_eq!(r1.status, "missing_binary");
+        assert!(!r1.binary_exists);
+
+        std::fs::write(&bin, b"fake-bin").unwrap();
+        let r2 = crate::whisper::check_whisper_readiness(
+            &bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "ggml-tiny.en.bin",
+        );
+        assert_eq!(r2.status, "missing_model");
+        assert!(r2.binary_exists);
+        assert!(!r2.model_exists);
+
+        let mut fake_model = vec![0u8; 1_048_576];
+        fake_model[0..4].copy_from_slice(b"lmgg");
+        std::fs::write(models.join("ggml-tiny.en.bin"), &fake_model).unwrap();
+        let r3 = crate::whisper::check_whisper_readiness(
+            &bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "ggml-tiny.en.bin",
+        );
+        assert_eq!(r3.status, "ready");
+        assert!(r3.model_valid_ggml);
+    }
+
+    #[test]
+    fn e2e_local_whisper_transcribes_real_sp_ldc93s1_fixture() {
+        let fixture = crate::whisper::default_whisper_base_dir()
+            .join("fixtures")
+            .join("sp_LDC93S1.wav");
+        let bin = PathBuf::from(crate::whisper::default_whisper_binary_path());
+        if !fixture.is_file() || !bin.is_file() {
+            return;
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        let resp = ctrl.handle_request(IpcRequest {
+            id: 50,
+            cmd: "import_audio_file".into(),
+            payload: json!({ "path": fixture.to_string_lossy() }),
+        });
+        assert!(resp.ok, "Import failed: {:?}", resp.error);
+        let m = &ctrl.data.meetings[0];
+        let dur = m.duration_seconds.expect("duration must be probed");
+        assert!((dur - 2.92).abs() < 0.25, "Unexpected duration {dur}");
+        assert!(!m.segments.is_empty(), "Expected real Whisper segments");
+        let full_text: String = m
+            .segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        assert!(
+            full_text.contains("greasy wash water") && full_text.contains("all year"),
+            "Expected real speech transcript, got: {full_text}"
+        );
+        for seg in &m.segments {
+            assert!(seg.audio_start_time >= 0.0 && seg.audio_start_time <= dur + 0.05);
+            assert!(seg.audio_end_time >= seg.audio_start_time && seg.audio_end_time <= dur + 0.05);
+        }
     }
 }

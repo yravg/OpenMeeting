@@ -1,5 +1,6 @@
 use crate::audio::{list_input_devices, probe_audio_metadata, transcribe_audio_file};
 use crate::models::*;
+use crate::whisper::{transcribe_with_local_whisper, verify_ggml_model};
 use chrono::Local;
 use std::collections::HashMap;
 use std::fs;
@@ -547,60 +548,77 @@ pub fn inspect_and_create_imported_meeting(
         path.to_path_buf()
     };
 
-    let report = transcribe_audio_file(
-        &playable_path,
-        data_dir,
-        &transcription_cfg.language,
-        transcription_cfg.vad_pre_roll_ms,
-        transcription_cfg.vad_redemption_ms,
-    );
-
+    // Transcribe using Local Whisper (default local-first) or optional Apple Speech
+    let is_apple_optional = transcription_cfg.provider.starts_with("Apple Speech");
     let mut segments: Vec<TranscriptSegment> = Vec::new();
-    if report.used_speech_framework && !report.chunks.is_empty() {
-        for (i, ch) in report.chunks.iter().enumerate() {
-            let cleaned = apply_custom_words(&ch.text, transcription_cfg);
-            segments.push(TranscriptSegment {
-                id: (i as u64) + 1,
-                timestamp: format_duration(ch.start_sec),
-                audio_start_time: ch.start_sec,
-                audio_end_time: ch.end_sec,
-                speaker_key: "UNATTRIBUTED".into(),
-                speaker_name: "Unattributed".into(),
-                text: cleaned,
-                confidence: ch.confidence,
-                hand_edited_speaker: false,
-            });
-        }
-    } else if !report.energy_intervals.is_empty() {
-        for (i, iv) in report.energy_intervals.iter().take(40).enumerate() {
-            segments.push(TranscriptSegment {
-                id: (i as u64) + 1,
-                timestamp: format_duration(iv.start_sec),
-                audio_start_time: iv.start_sec,
-                audio_end_time: iv.end_sec,
-                speaker_key: "UNATTRIBUTED".into(),
-                speaker_name: "Unattributed".into(),
-                text: format!(
-                    "[Speech energy {:.1}s–{:.1}s, RMS {:.2} — {}]",
-                    iv.start_sec, iv.end_sec, iv.rms, report.engine_note
+    let (engine_used, note) = if is_apple_optional {
+        let report = transcribe_audio_file(
+            &playable_path,
+            data_dir,
+            &transcription_cfg.language,
+            transcription_cfg.vad_pre_roll_ms,
+            transcription_cfg.vad_redemption_ms,
+        );
+        if report.used_speech_framework && !report.chunks.is_empty() {
+            for (i, ch) in report.chunks.iter().enumerate() {
+                segments.push(TranscriptSegment {
+                    id: (i as u64) + 1,
+                    timestamp: format_duration(ch.start_sec),
+                    audio_start_time: ch.start_sec,
+                    audio_end_time: ch.end_sec,
+                    speaker_key: "UNATTRIBUTED".into(),
+                    speaker_name: "Unattributed".into(),
+                    text: apply_custom_words(&ch.text, transcription_cfg),
+                    confidence: ch.confidence,
+                    hand_edited_speaker: false,
+                });
+            }
+            (
+                "Apple Speech (Optional — may send audio to Apple)".into(),
+                format!(
+                    "{} Speaker diarization unavailable; segments labeled Unattributed.",
+                    report.engine_note
                 ),
-                confidence: iv.rms.clamp(0.1, 0.99),
-                hand_edited_speaker: false,
-            });
+            )
+        } else {
+            (
+                "Apple Speech (Optional — unavailable)".into(),
+                report.engine_note,
+            )
         }
-    }
-
-    let note = if report.used_speech_framework {
-        format!(
-            "{} Speaker diarization unavailable; segments labeled Unattributed.",
-            report.engine_note
-        )
     } else {
-        format!(
-            "{} ({} speech energy segment(s) detected with 300ms pre-roll / 400ms redemption.)",
-            report.engine_note,
-            report.energy_intervals.len()
-        )
+        match transcribe_with_local_whisper(
+            &playable_path,
+            data_dir,
+            &transcription_cfg.whisper_binary_path,
+            &transcription_cfg.whisper_models_dir,
+            &transcription_cfg.model,
+            &transcription_cfg.language,
+        ) {
+            Ok(report) => {
+                for (i, ch) in report.chunks.iter().enumerate() {
+                    segments.push(TranscriptSegment {
+                        id: (i as u64) + 1,
+                        timestamp: format_duration(ch.start_sec),
+                        audio_start_time: ch.start_sec,
+                        audio_end_time: ch.end_sec,
+                        speaker_key: "UNATTRIBUTED".into(),
+                        speaker_name: "Unattributed".into(),
+                        text: apply_custom_words(&ch.text, transcription_cfg),
+                        confidence: ch.confidence,
+                        hand_edited_speaker: false,
+                    });
+                }
+                (
+                    format!("Local Whisper ({})", transcription_cfg.model),
+                    report.engine_note,
+                )
+            }
+            Err(err_msg) => {
+                // Truthful error: never emit placeholder/template text as a transcript!
+                ("Local Whisper (Unavailable)".into(), err_msg)
+            }
+        }
     };
 
     Ok(Meeting {
@@ -609,11 +627,7 @@ pub fn inspect_and_create_imported_meeting(
         created_at: now.format("%Y-%m-%d %H:%M").to_string(),
         duration_seconds: meta.duration_seconds,
         status: MeetingStatus::Completed,
-        engine_used: if report.used_speech_framework {
-            "macOS Speech Framework (On-Device)".into()
-        } else {
-            transcription_cfg.provider.clone()
-        },
+        engine_used,
         model_used: transcription_cfg.model.clone(),
         audio_path: Some(playable_path.to_string_lossy().to_string()),
         audio_size_bytes: Some(meta.file_size_bytes),
@@ -784,30 +798,30 @@ pub fn compute_storage_info(recordings_path: &str) -> StorageInfo {
     }
 }
 
-pub fn check_model_readiness(data_dir: &Path) -> Vec<ModelReadiness> {
-    let models_dir = data_dir.join("models");
+pub fn check_model_readiness(whisper_models_dir: &Path) -> Vec<ModelReadiness> {
     let check = |tier: &str, model_id: &str, provider: &str| {
-        let ready = models_dir.join(model_id).exists();
-        ModelReadiness {
-            tier: tier.into(),
-            model_id: model_id.into(),
-            provider: provider.into(),
-            ready_locally: ready,
-            note: if ready {
-                "Installed locally".into()
-            } else {
-                "Not downloaded in local models folder".into()
+        let path = whisper_models_dir.join(model_id);
+        match verify_ggml_model(&path) {
+            Ok(sz) => ModelReadiness {
+                tier: tier.into(),
+                model_id: model_id.into(),
+                provider: provider.into(),
+                ready_locally: true,
+                note: format!("Verified GGML ({:.1} MB)", sz as f64 / (1024.0 * 1024.0)),
+            },
+            Err(_) => ModelReadiness {
+                tier: tier.into(),
+                model_id: model_id.into(),
+                provider: provider.into(),
+                ready_locally: false,
+                note: "Not downloaded in models folder".into(),
             },
         }
     };
     vec![
-        check(
-            "Lightning",
-            "parakeet-tdt-0.6b-v3-int8",
-            "Parakeet ONNX (Local Pro)",
-        ),
-        check("Compact", "ggml-small.bin", "Whisper (Local)"),
-        check("Precise", "ggml-large-v3-turbo.bin", "Whisper (Local)"),
+        check("Lightning", "ggml-tiny.en.bin", "Local Whisper"),
+        check("Compact", "ggml-base.en.bin", "Local Whisper"),
+        check("Precise", "ggml-small.en.bin", "Local Whisper"),
     ]
 }
 

@@ -1,9 +1,8 @@
-use crate::audio::{
-    probe_audio_metadata, transcribe_audio_file, LiveMicRecorder, LoopbackAudioServer,
-};
+use crate::audio::{probe_audio_metadata, LiveMicRecorder, LoopbackAudioServer};
 use crate::engine::*;
 use crate::gateway::{post_notification_if_enabled, GatewayHandle, GatewaySharedState};
 use crate::models::*;
+use crate::whisper::{check_whisper_readiness, download_ggml_model, transcribe_with_local_whisper};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +27,7 @@ pub struct AppSnapshot {
     pub storage: StorageInfo,
     pub usage: UsageStats,
     pub models: Vec<ModelReadiness>,
+    pub whisper: WhisperReadiness,
     pub capture: CaptureCapability,
     pub active_job: Option<ActiveJobState>,
     pub audio_server_port: u16,
@@ -176,12 +176,19 @@ impl AppController {
             Some(r) => (true, r.elapsed_seconds(), r.current_level()),
             None => (false, 0.0, 0.0),
         };
+        let whisper = check_whisper_readiness(
+            &data_clone.transcription.whisper_binary_path,
+            &data_clone.transcription.whisper_models_dir,
+            &data_clone.transcription.model,
+        );
+        let models = check_model_readiness(Path::new(&data_clone.transcription.whisper_models_dir));
         AppSnapshot {
             shows_pro_sidebar_nav: data_clone.ui_mode.shows_pro_sidebar_nav(),
             storage: compute_storage_info(&data_clone.general.recordings_location),
             usage: data_clone.compute_usage_stats(),
             data: data_clone,
-            models: check_model_readiness(&self.data_dir),
+            models,
+            whisper,
             capture: probe_capture_capability(),
             active_job: self.active_job.clone(),
             audio_server_port: self.audio_server.as_ref().map(|s| s.port).unwrap_or(0),
@@ -393,34 +400,41 @@ impl AppController {
                                 srv.register_meeting_audio(m_id, wav_path.clone());
                             }
                             let audio_url = self.audio_server.as_ref().map(|s| s.url_for(m_id));
-                            let report = transcribe_audio_file(
-                                &wav_path,
-                                &self.data_dir,
-                                &self.data.transcription.language,
-                                self.data.transcription.vad_pre_roll_ms,
-                                self.data.transcription.vad_redemption_ms,
-                            );
                             let tcfg = self.data.transcription.clone();
                             let local_label = self.data.pro.local_speaker_label.clone();
+                            let w_res = transcribe_with_local_whisper(
+                                &wav_path,
+                                &self.data_dir,
+                                &tcfg.whisper_binary_path,
+                                &tcfg.whisper_models_dir,
+                                &tcfg.model,
+                                &tcfg.language,
+                            );
                             if let Some(m) = self.data.meetings.iter_mut().find(|m| &m.id == m_id) {
                                 m.status = MeetingStatus::Completed;
                                 m.duration_seconds = Some(dur);
                                 m.audio_size_bytes = Some(size);
                                 m.audio_url = audio_url;
-                                m.transcription_note = Some(report.engine_note.clone());
-                                if report.used_speech_framework && !report.chunks.is_empty() {
-                                    for (i, ch) in report.chunks.iter().enumerate() {
-                                        m.segments.push(TranscriptSegment {
-                                            id: (m.segments.len() as u64) + (i as u64) + 1,
-                                            timestamp: format_duration(ch.start_sec),
-                                            audio_start_time: ch.start_sec,
-                                            audio_end_time: ch.end_sec,
-                                            speaker_key: "SPEAKER_00".into(),
-                                            speaker_name: local_label.clone(),
-                                            text: apply_custom_words(&ch.text, &tcfg),
-                                            confidence: ch.confidence,
-                                            hand_edited_speaker: false,
-                                        });
+                                match w_res {
+                                    Ok(report) => {
+                                        m.engine_used = format!("Local Whisper ({})", tcfg.model);
+                                        m.transcription_note = Some(report.engine_note);
+                                        for (i, ch) in report.chunks.iter().enumerate() {
+                                            m.segments.push(TranscriptSegment {
+                                                id: (m.segments.len() as u64) + (i as u64) + 1,
+                                                timestamp: format_duration(ch.start_sec),
+                                                audio_start_time: ch.start_sec,
+                                                audio_end_time: ch.end_sec,
+                                                speaker_key: "SPEAKER_00".into(),
+                                                speaker_name: local_label.clone(),
+                                                text: apply_custom_words(&ch.text, &tcfg),
+                                                confidence: ch.confidence,
+                                                hand_edited_speaker: false,
+                                            });
+                                        }
+                                    }
+                                    Err(err_msg) => {
+                                        m.transcription_note = Some(err_msg);
                                     }
                                 }
                             }
@@ -1001,6 +1015,12 @@ impl AppController {
                 if let Some(v) = p.get("model_tier").and_then(Value::as_str) {
                     self.data.transcription.model_tier = v.to_string();
                 }
+                if let Some(v) = p.get("whisper_binary_path").and_then(Value::as_str) {
+                    self.data.transcription.whisper_binary_path = v.trim().to_string();
+                }
+                if let Some(v) = p.get("whisper_models_dir").and_then(Value::as_str) {
+                    self.data.transcription.whisper_models_dir = v.trim().to_string();
+                }
                 if let Some(v) = p.get("custom_endpoint").and_then(Value::as_str) {
                     self.data.transcription.custom_endpoint = v.to_string();
                 }
@@ -1055,6 +1075,44 @@ impl AppController {
                     return self.err_resp(id, e);
                 }
                 self.ok_resp(id, None, None)
+            }
+
+            "download_whisper_model" => {
+                let model_name = p
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&self.data.transcription.model)
+                    .to_string();
+                let models_dir = PathBuf::from(&self.data.transcription.whisper_models_dir);
+                match download_ggml_model(&models_dir, &model_name) {
+                    Ok((path, size)) => {
+                        self.data.transcription.model = model_name.clone();
+                        self.active_job = Some(ActiveJobState {
+                            id: format!("job-dl-{}", Local::now().format("%H%M%S")),
+                            kind: "download".into(),
+                            label: format!("Downloaded {model_name}"),
+                            stage: format!(
+                                "Verified GGML header ({:.1} MB) at {}",
+                                size as f64 / (1024.0 * 1024.0),
+                                path.display()
+                            ),
+                            progress: 100,
+                            cancelled: false,
+                            completed: true,
+                            error: None,
+                        });
+                        let _ = self.persist();
+                        self.ok_resp(
+                            id,
+                            Some(format!(
+                                "Downloaded and verified {model_name} ({:.1} MB)",
+                                size as f64 / (1024.0 * 1024.0)
+                            )),
+                            None,
+                        )
+                    }
+                    Err(e) => self.err_resp(id, e),
+                }
             }
 
             "add_custom_word" => {

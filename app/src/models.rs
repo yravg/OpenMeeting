@@ -187,6 +187,10 @@ pub struct TranscriptionConfig {
     pub provider: String,
     pub model: String,
     pub model_tier: String,
+    #[serde(default = "crate::whisper::default_whisper_binary_path")]
+    pub whisper_binary_path: String,
+    #[serde(default = "crate::whisper::default_whisper_models_dir")]
+    pub whisper_models_dir: String,
     pub custom_endpoint: String,
     pub language: String,
     pub has_api_key: bool,
@@ -302,6 +306,26 @@ pub struct StorageInfo {
     pub used_bytes: u64,
     pub free_bytes: Option<u64>,
     pub recording_file_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledModelInfo {
+    pub name: String,
+    pub size_bytes: u64,
+    pub valid_ggml: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhisperReadiness {
+    pub status: String,
+    pub binary_exists: bool,
+    pub binary_path: String,
+    pub model_exists: bool,
+    pub model_valid_ggml: bool,
+    pub model_path: String,
+    pub model_size_bytes: u64,
+    pub installed_models: Vec<InstalledModelInfo>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -815,44 +839,50 @@ impl AppData {
                 default_mic_device: "System Default Microphone".into(),
                 default_system_device: "System Default Output".into(),
             },
-            transcription: TranscriptionConfig {
-                provider: "Parakeet ONNX (Local Pro)".into(),
-                model: "parakeet-tdt-0.6b-v3-int8".into(),
-                model_tier: "Lightning".into(),
-                custom_endpoint: "http://localhost:8178/v1".into(),
-                language: "Auto-detect".into(),
-                has_api_key: false,
-                api_key_masked: String::new(),
-                vad_sample_rate: VAD_SAMPLE_RATE_DEFAULT,
-                vad_pre_roll_ms: VAD_PRE_ROLL_MS_DEFAULT,
-                vad_redemption_ms: VAD_REDEMPTION_MS_DEFAULT,
-                vad_threshold: 0.50,
-                loudness_target_lufs: LOUDNESS_TARGET_LUFS_DEFAULT,
-                loudness_batch_samples: LOUDNESS_BATCH_SAMPLES_DEFAULT,
-                aec_enabled: true,
-                noise_suppression: true,
-                loudness_normalizer: true,
-                true_peak_limiter: true,
-                custom_words_enabled: true,
-                custom_words_threshold: CUSTOM_WORDS_THRESHOLD_DEFAULT,
-                custom_words: vec![
-                    CustomWord {
-                        term: "parakeet".into(),
-                        replacement: "Parakeet".into(),
-                        case_sensitive: false,
-                    },
-                    CustomWord {
-                        term: "silero".into(),
-                        replacement: "Silero VAD".into(),
-                        case_sensitive: false,
-                    },
-                    CustomWord {
-                        term: "wespeaker".into(),
-                        replacement: "WeSpeaker".into(),
-                        case_sensitive: false,
-                    },
-                ],
-                initial_prompt: "Technical engineering and product sync meeting.".into(),
+            transcription: {
+                let w_dir = crate::whisper::default_whisper_models_dir();
+                let w_model = crate::whisper::default_whisper_model_name(&w_dir);
+                TranscriptionConfig {
+                    provider: "Local Whisper".into(),
+                    model: w_model,
+                    model_tier: "Compact".into(),
+                    whisper_binary_path: crate::whisper::default_whisper_binary_path(),
+                    whisper_models_dir: w_dir,
+                    custom_endpoint: "http://localhost:8178/v1".into(),
+                    language: "English".into(),
+                    has_api_key: false,
+                    api_key_masked: String::new(),
+                    vad_sample_rate: VAD_SAMPLE_RATE_DEFAULT,
+                    vad_pre_roll_ms: VAD_PRE_ROLL_MS_DEFAULT,
+                    vad_redemption_ms: VAD_REDEMPTION_MS_DEFAULT,
+                    vad_threshold: 0.50,
+                    loudness_target_lufs: LOUDNESS_TARGET_LUFS_DEFAULT,
+                    loudness_batch_samples: LOUDNESS_BATCH_SAMPLES_DEFAULT,
+                    aec_enabled: true,
+                    noise_suppression: true,
+                    loudness_normalizer: true,
+                    true_peak_limiter: true,
+                    custom_words_enabled: true,
+                    custom_words_threshold: CUSTOM_WORDS_THRESHOLD_DEFAULT,
+                    custom_words: vec![
+                        CustomWord {
+                            term: "parakeet".into(),
+                            replacement: "Parakeet".into(),
+                            case_sensitive: false,
+                        },
+                        CustomWord {
+                            term: "silero".into(),
+                            replacement: "Silero VAD".into(),
+                            case_sensitive: false,
+                        },
+                        CustomWord {
+                            term: "wespeaker".into(),
+                            replacement: "WeSpeaker".into(),
+                            case_sensitive: false,
+                        },
+                    ],
+                    initial_prompt: "Technical engineering and product sync meeting.".into(),
+                }
             },
             summary: SummaryConfig {
                 auto_summary: true,

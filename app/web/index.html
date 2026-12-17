@@ -474,8 +474,9 @@ const SUMMARY_PROVIDERS = {
   'OpenRouter': ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini'],
 };
 const ASR_PROVIDERS = {
+  'Local Whisper': ['ggml-base.en.bin', 'ggml-tiny.en.bin', 'ggml-small.en.bin', 'ggml-small.bin', 'ggml-medium.en.bin', 'ggml-large-v3-turbo.bin'],
+  'Apple Speech (Optional — may send audio to Apple)': ['SFSpeechRecognizer (en-US)'],
   'Parakeet ONNX (Local Pro)': ['parakeet-tdt-0.6b-v3-int8', 'parakeet-tdt-0.6b-v3-fp32', 'parakeet-tdt-0.6b-v2-int8'],
-  'Whisper (Local)': ['ggml-small.bin', 'ggml-small-q5_1.bin', 'ggml-tiny.bin', 'ggml-base.bin', 'ggml-medium.bin', 'ggml-large-v3.bin', 'ggml-large-v3-turbo.bin'],
   'Groq Cloud': ['whisper-large-v3-turbo', 'whisper-large-v3'],
   'OpenAI Whisper API': ['whisper-1', 'gpt-4o-transcribe'],
   'Together AI': ['whisper-large-v3'],
@@ -1076,43 +1077,61 @@ function renderSettingsView() {
       </div>`;
   } else if (ui.settingsTab === 'transcription') {
     const t = data.transcription;
+    const w = ui.snapshot.whisper;
+    const installedNames = (w?.installed_models || []).map(x => x.name);
+    const providerModels = [...new Set([...installedNames, ...(ASR_PROVIDERS[t.provider] || [t.model])])];
+    const statusColor = w?.status === 'ready' ? 'var(--green-text)' : 'var(--amber-text)';
+    const statusBg = w?.status === 'ready' ? 'var(--green-soft)' : 'var(--amber-soft)';
     body = `
       <div class="card">
-        <div class="card-title">Transcription Provider & Model</div>
+        <div class="card-title">Transcription Provider & Local Whisper Runtime</div>
+        <div id="whisper-readiness-banner" style="font-size:12px;color:${statusColor};background:${statusBg};padding:8px 10px;border-radius:7px;margin-bottom:12px;">
+          <strong>Status (${esc(w?.status || 'unknown')}):</strong> ${esc(w?.message || '')}
+        </div>
+        ${t.provider.startsWith('Apple Speech') ? `<div style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:12px;">Warning: Apple Speech has no on-device en-US asset on this machine and may send audio to Apple servers. Use Local Whisper for 100% offline transcription.</div>` : ''}
         <div class="form-grid">
           <div class="field"><label>Provider</label>
-            <select onchange="callIpc('update_transcription',{provider:this.value,model:(ASR_PROVIDERS[this.value]||[''])[0]})">
+            <select id="sel-asr-provider" onchange="callIpc('update_transcription',{provider:this.value,model:(ASR_PROVIDERS[this.value]||[''])[0]})">
               ${Object.keys(ASR_PROVIDERS).map(k => `<option ${k === t.provider ? 'selected' : ''}>${esc(k)}</option>`).join('')}
             </select>
           </div>
           <div class="field"><label>Current Model</label>
-            <select onchange="callIpc('update_transcription',{model:this.value})">
-              ${(ASR_PROVIDERS[t.provider] || [t.model]).map(m => `<option ${m === t.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+            <select id="sel-asr-model" onchange="callIpc('update_transcription',{model:this.value})">
+              ${providerModels.map(m => `<option ${m === t.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
             </select>
+          </div>
+          <div class="field"><label>Whisper Binary Path (CPU whisper-cli)</label>
+            <input id="inp-whisper-bin" class="input mono" value="${esc(t.whisper_binary_path)}" onchange="callIpc('update_transcription',{whisper_binary_path:this.value})" />
+          </div>
+          <div class="field"><label>Whisper Models Directory</label>
+            <input id="inp-whisper-dir" class="input mono" value="${esc(t.whisper_models_dir)}" onchange="callIpc('update_transcription',{whisper_models_dir:this.value})" />
           </div>
           <div class="field"><label>Language</label>
             <input class="input" value="${esc(t.language)}" onchange="callIpc('update_transcription',{language:this.value})" />
           </div>
-          <div class="field"><label>API Key ${t.has_api_key ? `(${esc(t.api_key_masked)})` : '(Stored safely in secrets.json)'}</label>
-            <input class="input" type="password" placeholder="${t.has_api_key ? 'Enter new key to replace...' : 'Paste provider API key...'}" onchange="callIpc('update_transcription',{api_key:this.value});this.value=''" />
+          <div class="field"><label>Cloud API Key ${t.has_api_key ? `(${esc(t.api_key_masked)})` : '(Stored safely in secrets.json)'}</label>
+            <input class="input" type="password" placeholder="${t.has_api_key ? 'Enter new key to replace...' : 'Optional cloud provider key...'}" onchange="callIpc('update_transcription',{api_key:this.value});this.value=''" />
           </div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">Local Model Presets</div>
+        <div class="card-title">Local Whisper Model Presets</div>
         <div class="tier-grid">
           ${models.map(m => `
-            <div class="tier-card ${t.model_tier === m.tier ? 'selected' : ''}">
+            <div class="tier-card ${t.model === m.model_id ? 'selected' : ''}">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>${esc(m.tier)}</strong>
                 <span class="meta-pill ${m.ready_locally ? 'green' : 'amber'}">${m.ready_locally ? 'Ready' : 'Not Downloaded'}</span>
               </div>
               <div class="mono">${esc(m.model_id)}</div>
               <div style="font-size:11.5px;color:var(--fg-muted);">${esc(m.note)}</div>
-              <button class="btn btn-outline btn-sm" onclick="callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'${esc(m.provider)}',model:'${esc(m.model_id)}'})">
-                ${t.model_tier === m.tier ? 'Selected' : 'Select Preset'}
-              </button>
+              <div style="display:flex;gap:6px;margin-top:4px;">
+                <button class="btn btn-outline btn-sm" onclick="callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'Local Whisper',model:'${esc(m.model_id)}'})">
+                  ${t.model === m.model_id ? 'Selected' : 'Use Model'}
+                </button>
+                ${m.ready_locally ? '' : `<button class="btn btn-primary btn-sm" onclick="callIpc('download_whisper_model',{model:'${esc(m.model_id)}'})">Download Model</button>`}
+              </div>
             </div>
           `).join('')}
         </div>
