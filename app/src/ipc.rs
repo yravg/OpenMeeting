@@ -68,6 +68,8 @@ pub struct IpcResponse {
     pub snapshot: AppSnapshot,
 }
 
+pub type BgImportHandle = std::thread::JoinHandle<Result<(Meeting, Vec<SpeakerProfile>), String>>;
+
 pub struct AppController {
     pub data_dir: PathBuf,
     pub data: AppData,
@@ -88,6 +90,8 @@ pub struct AppController {
     pub absent_since: Option<Instant>,
     pub last_detection_poll: Option<Instant>,
     pub recording_was_auto_started: bool,
+    pub shutdown_requested: Arc<AtomicBool>,
+    pub pending_bg_import: Option<BgImportHandle>,
 }
 
 impl AppController {
@@ -146,6 +150,8 @@ impl AppController {
             absent_since: None,
             last_detection_poll: None,
             recording_was_auto_started: false,
+            shutdown_requested: Arc::new(AtomicBool::new(false)),
+            pending_bg_import: None,
         };
         ctrl.poll_meeting_detection_tick(true);
         if ctrl.data.gateway.enabled {
@@ -498,6 +504,89 @@ impl AppController {
         }
     }
 
+    /// Starts an audio import + transcription + diarization job on a tracked worker thread.
+    /// If shutdown is requested before it finishes, `request_shutdown_and_drain` waits for it,
+    /// merges the finished meeting & speaker profiles, and durably persists them to disk.
+    pub fn start_tracked_import_job(&mut self, file_path: PathBuf) {
+        self.drain_finished_bg_import();
+        let rec_dir = PathBuf::from(&self.data.general.recordings_location);
+        let data_dir = self.data_dir.clone();
+        let tcfg = self.data.transcription.clone();
+        let pro_cfg = self.data.pro.clone();
+        let mut profiles = self.data.speaker_profiles.clone();
+        let handle = std::thread::spawn(move || {
+            let mut meeting = inspect_and_create_imported_meeting(
+                &file_path,
+                &rec_dir,
+                &data_dir,
+                &tcfg,
+                pro_cfg.diarization_enabled,
+            )?;
+            let base_clause = meeting
+                .transcription_note
+                .clone()
+                .unwrap_or_else(|| "Imported audio file".into());
+            if pro_cfg.diarization_enabled && !meeting.segments.is_empty() {
+                if let Some(ref ap) = meeting.audio_path {
+                    match diarize_meeting_segments(
+                        Path::new(ap),
+                        &mut meeting.segments,
+                        &mut profiles,
+                        &pro_cfg,
+                        &data_dir,
+                    ) {
+                        Ok((_, dnote)) => {
+                            meeting.diarized = true;
+                            meeting.transcription_note =
+                                Some(compose_pipeline_note(&base_clause, true, Some(Ok(&dnote))));
+                        }
+                        Err(derr) => {
+                            meeting.diarized = false;
+                            meeting.transcription_note =
+                                Some(compose_pipeline_note(&base_clause, true, Some(Err(&derr))));
+                        }
+                    }
+                }
+            } else {
+                meeting.diarized = false;
+                meeting.transcription_note = Some(compose_pipeline_note(
+                    &base_clause,
+                    pro_cfg.diarization_enabled,
+                    None,
+                ));
+            }
+            Ok((meeting, profiles))
+        });
+        self.pending_bg_import = Some(handle);
+    }
+
+    pub fn drain_finished_bg_import(&mut self) {
+        if let Some(handle) = self.pending_bg_import.take() {
+            if let Ok(Ok((mut meeting, updated_profiles))) = handle.join() {
+                let mid = meeting.id.clone();
+                if let Some(ref ap) = meeting.audio_path {
+                    if let Some(ref srv) = self.audio_server {
+                        srv.register_meeting_audio(&mid, PathBuf::from(ap));
+                        meeting.audio_url = Some(srv.url_for(&mid));
+                    }
+                }
+                self.data.speaker_profiles = updated_profiles;
+                self.data.meetings.insert(0, meeting);
+                self.data.selected_meeting_id = Some(mid);
+                let _ = self.persist();
+            }
+        }
+    }
+
+    /// Called when the app is asked to quit (WindowEvent::CloseRequested, LoopDestroyed,
+    /// `--ipc-stdio` EOF, or explicit `request_shutdown` IPC): waits for any running job
+    /// to finish, persists its final state durably to disk, and only then returns.
+    pub fn request_shutdown_and_drain(&mut self) {
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.drain_finished_bg_import();
+        let _ = self.persist();
+    }
+
     pub fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
         let id = req.id;
         let p = req.payload;
@@ -643,7 +732,7 @@ impl AppController {
                                 match w_res {
                                     Ok(report) => {
                                         m.engine_used = format!("Local Whisper ({})", tcfg.model);
-                                        m.transcription_note = Some(report.engine_note);
+                                        let base_clause = report.engine_note;
                                         for (i, ch) in report.chunks.iter().enumerate() {
                                             m.segments.push(TranscriptSegment {
                                                 id: (m.segments.len() as u64) + (i as u64) + 1,
@@ -669,24 +758,30 @@ impl AppController {
                                             ) {
                                                 Ok((_, dnote)) => {
                                                     m.diarized = true;
-                                                    let cur = m
-                                                        .transcription_note
-                                                        .take()
-                                                        .unwrap_or_default();
                                                     m.transcription_note =
-                                                        Some(format!("{cur} • {dnote}"));
+                                                        Some(compose_pipeline_note(
+                                                            &base_clause,
+                                                            true,
+                                                            Some(Ok(&dnote)),
+                                                        ));
                                                 }
                                                 Err(derr) => {
                                                     m.diarized = false;
-                                                    let cur = m
-                                                        .transcription_note
-                                                        .take()
-                                                        .unwrap_or_default();
-                                                    m.transcription_note = Some(format!(
-                                                        "{cur} • Diarization unavailable: {derr}"
-                                                    ));
+                                                    m.transcription_note =
+                                                        Some(compose_pipeline_note(
+                                                            &base_clause,
+                                                            true,
+                                                            Some(Err(&derr)),
+                                                        ));
                                                 }
                                             }
+                                        } else {
+                                            m.diarized = false;
+                                            m.transcription_note = Some(compose_pipeline_note(
+                                                &base_clause,
+                                                self.data.pro.diarization_enabled,
+                                                None,
+                                            ));
                                         }
                                     }
                                     Err(err_msg) => {
@@ -1089,6 +1184,10 @@ impl AppController {
                     Ok(mut meeting) => {
                         let mid = meeting.id.clone();
                         let size = meeting.audio_size_bytes.unwrap_or(0);
+                        let base_clause = meeting
+                            .transcription_note
+                            .take()
+                            .unwrap_or_else(|| "Imported audio file".into());
                         if self.data.pro.diarization_enabled && !meeting.segments.is_empty() {
                             if let Some(ref ap) = meeting.audio_path {
                                 match diarize_meeting_segments(
@@ -1100,27 +1199,36 @@ impl AppController {
                                 ) {
                                     Ok((_, dnote)) => {
                                         meeting.diarized = true;
-                                        let base_note = meeting
-                                            .transcription_note
-                                            .take()
-                                            .unwrap_or_else(|| "Imported audio file".into());
-                                        meeting.transcription_note =
-                                            Some(format!("{base_note} • {dnote}"));
+                                        meeting.transcription_note = Some(compose_pipeline_note(
+                                            &base_clause,
+                                            true,
+                                            Some(Ok(&dnote)),
+                                        ));
                                     }
                                     Err(derr) => {
                                         meeting.diarized = false;
-                                        let base_note = meeting
-                                            .transcription_note
-                                            .take()
-                                            .unwrap_or_else(|| "Imported audio file".into());
-                                        meeting.transcription_note = Some(format!(
-                                            "{base_note} • Diarization unavailable: {derr}"
+                                        meeting.transcription_note = Some(compose_pipeline_note(
+                                            &base_clause,
+                                            true,
+                                            Some(Err(&derr)),
                                         ));
                                     }
                                 }
+                            } else {
+                                meeting.diarized = false;
+                                meeting.transcription_note = Some(compose_pipeline_note(
+                                    &base_clause,
+                                    true,
+                                    Some(Err("no audio file attached")),
+                                ));
                             }
                         } else {
                             meeting.diarized = false;
+                            meeting.transcription_note = Some(compose_pipeline_note(
+                                &base_clause,
+                                self.data.pro.diarization_enabled,
+                                None,
+                            ));
                         }
                         let seg_count = meeting.segments.len();
                         if let Some(ref ap) = meeting.audio_path {
@@ -1135,6 +1243,10 @@ impl AppController {
                             .unwrap_or_else(|| "Imported audio file".into());
                         self.data.meetings.insert(0, meeting);
                         self.data.selected_meeting_id = Some(mid.clone());
+                        // Persist to disk BEFORE reporting the job as finished
+                        if let Err(e) = self.persist() {
+                            return self.err_resp(id, e);
+                        }
                         self.active_job = Some(ActiveJobState {
                             id: job_id,
                             kind: "import".into(),
@@ -1145,9 +1257,6 @@ impl AppController {
                             completed: true,
                             error: None,
                         });
-                        if let Err(e) = self.persist() {
-                            return self.err_resp(id, e);
-                        }
                         let _ = probe_audio_metadata(&file_path);
                         self.ok_resp(
                             id,
@@ -1159,6 +1268,27 @@ impl AppController {
                     }
                     Err(e) => self.err_resp(id, e),
                 }
+            }
+
+            "import_audio_async" => {
+                let Some(path_str) = p.get("path").and_then(Value::as_str) else {
+                    return self.err_resp(id, "Missing path");
+                };
+                self.start_tracked_import_job(PathBuf::from(path_str));
+                self.ok_resp(
+                    id,
+                    Some("Started tracked background import job".into()),
+                    None,
+                )
+            }
+
+            "request_shutdown" => {
+                self.request_shutdown_and_drain();
+                self.ok_resp(
+                    id,
+                    Some("All jobs drained and persisted before shutdown".into()),
+                    None,
+                )
             }
 
             "cancel_job" => {
@@ -1181,6 +1311,7 @@ impl AppController {
                 let tcfg = self.data.transcription.clone();
                 if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
                     apply_retranscription(m, &prov, &model, preserve, &tcfg);
+                    let base_clause = format!("Re-transcribed with {prov} ({model})");
                     if self.data.pro.diarization_enabled && !m.segments.is_empty() {
                         if let Some(ref ap) = m.audio_path {
                             let ap_path = PathBuf::from(ap);
@@ -1194,16 +1325,44 @@ impl AppController {
                                 ) {
                                     Ok((_, dnote)) => {
                                         m.diarized = true;
-                                        m.transcription_note = Some(dnote);
+                                        m.transcription_note = Some(compose_pipeline_note(
+                                            &base_clause,
+                                            true,
+                                            Some(Ok(&dnote)),
+                                        ));
                                     }
                                     Err(derr) => {
                                         m.diarized = false;
-                                        m.transcription_note =
-                                            Some(format!("Diarization unavailable: {derr}"));
+                                        m.transcription_note = Some(compose_pipeline_note(
+                                            &base_clause,
+                                            true,
+                                            Some(Err(&derr)),
+                                        ));
                                     }
                                 }
+                            } else {
+                                m.diarized = false;
+                                m.transcription_note = Some(compose_pipeline_note(
+                                    &base_clause,
+                                    true,
+                                    Some(Err("audio file missing on disk")),
+                                ));
                             }
+                        } else {
+                            m.diarized = false;
+                            m.transcription_note = Some(compose_pipeline_note(
+                                &base_clause,
+                                true,
+                                Some(Err("no audio file attached")),
+                            ));
                         }
+                    } else {
+                        m.diarized = false;
+                        m.transcription_note = Some(compose_pipeline_note(
+                            &base_clause,
+                            self.data.pro.diarization_enabled,
+                            None,
+                        ));
                     }
                     if let Err(e) = self.persist() {
                         return self.err_resp(id, e);

@@ -93,13 +93,56 @@ pub fn secrets_file_path(data_dir: &Path) -> PathBuf {
 }
 
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
     }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes).map_err(|e| format!("write tmp failed: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| format!("atomic rename failed: {e}"))?;
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state.json");
+    let tmp = path.with_file_name(format!(".{fname}.{pid}.{seq}.tmp"));
+    {
+        let mut f = fs::File::create(&tmp).map_err(|e| format!("create tmp failed: {e}"))?;
+        f.write_all(bytes)
+            .map_err(|e| format!("write tmp failed: {e}"))?;
+        f.sync_all().map_err(|e| format!("fsync tmp failed: {e}"))?;
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("atomic rename failed: {e}")
+    })?;
     Ok(())
+}
+
+/// Composes a single non-contradictory pipeline status note after BOTH transcription and
+/// diarization have completed (used by import, recording, and re-transcription paths).
+pub fn compose_pipeline_note(
+    transcription_clause: &str,
+    diarization_enabled: bool,
+    diarization_outcome: Option<Result<&str, &str>>,
+) -> String {
+    let base = transcription_clause.trim().trim_end_matches('.');
+    match diarization_outcome {
+        Some(Ok(diar_ok)) => format!("{base}. {}.", diar_ok.trim().trim_end_matches('.')),
+        Some(Err(diar_err)) => format!(
+            "{base}. Speaker diarization did not run ({}); segments labeled Unattributed.",
+            diar_err.trim().trim_end_matches('.')
+        ),
+        None => {
+            if diarization_enabled {
+                format!("{base}.")
+            } else {
+                format!(
+                    "{base}. Speaker diarization is turned off in Settings; segments labeled Unattributed."
+                )
+            }
+        }
+    }
 }
 
 pub fn load_state_from_dir(data_dir: &Path) -> (AppData, SecretsStore) {
@@ -563,10 +606,7 @@ pub fn inspect_and_create_imported_meeting(
             }
             (
                 "Apple Speech (Optional — may send audio to Apple)".into(),
-                format!(
-                    "{} Speaker diarization unavailable; segments labeled Unattributed.",
-                    report.engine_note
-                ),
+                report.engine_note,
             )
         } else {
             (
@@ -898,7 +938,7 @@ pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCap
         active_mic_device,
         status_message: if has_mic {
             format!(
-                "Native cpal microphone capture (16 kHz mono WAV) and Local Whisper transcription are ready.{active_desc} System audio loopback (ScreenCaptureKit) and ONNX diarization remain unlinked."
+                "Native cpal microphone capture (16 kHz mono WAV), Local Whisper transcription, WeSpeaker ONNX diarization, and Local GGUF LLM summaries are ready.{active_desc} Only system audio loopback (ScreenCaptureKit) remains unlinked."
             )
         } else {
             "No cpal microphone input device detected on this host. Connect an audio input or grant Microphone permission in System Settings > Privacy & Security > Microphone.".into()

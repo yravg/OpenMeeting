@@ -422,7 +422,7 @@ pub fn transcribe_with_local_whisper(
     Ok(TranscriptionReport {
         chunks: all_chunks,
         engine_note: format!(
-            "Transcribed locally with whisper-cli ({model_name}, {} chunk(s)). Speaker diarization unavailable; segments labeled Unattributed.",
+            "Transcribed locally with whisper-cli ({model_name}, {} chunk(s))",
             chunk_spans.len()
         ),
         used_speech_framework: true,

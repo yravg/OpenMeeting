@@ -90,6 +90,7 @@ fn run_ipc_stdio_loop() {
             let _ = stdout.flush();
         }
     }
+    controller.request_shutdown_and_drain();
 }
 
 #[cfg(target_os = "macos")]
@@ -460,10 +461,12 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                controller.request_shutdown_and_drain();
                 floating_pill.close();
                 *control_flow = ControlFlow::Exit;
             }
             Event::LoopDestroyed => {
+                controller.request_shutdown_and_drain();
                 floating_pill.close();
             }
             _ => {}
@@ -1616,6 +1619,83 @@ Sure! Here is the meeting summary you requested (PREAMBLE_SHOULD_BE_DROPPED):
         assert_eq!(
             embedded_profiles, 2,
             "Expected 2 persisted 256-dim speaker profiles"
+        );
+    }
+
+    #[test]
+    fn pipeline_note_never_contradicts_itself_and_reports_real_outcome() {
+        let ok_note = compose_pipeline_note(
+            "Transcribed locally with whisper-cli (ggml-base.en.bin, 1 chunk(s))",
+            true,
+            Some(Ok(
+                "WeSpeaker ResNet34 ONNX diarized 8 segment(s) into 2 speaker(s) (threshold 0.75)",
+            )),
+        );
+        assert!(ok_note.contains("ggml-base.en.bin"));
+        assert!(ok_note.contains("2 speaker(s)"));
+        assert!(
+            !ok_note.to_lowercase().contains("unavailable")
+                && !ok_note.contains("Unattributed")
+                && !ok_note.contains("did not run"),
+            "Successful diarization note must never contain a failure clause: {ok_note}"
+        );
+
+        let err_note = compose_pipeline_note(
+            "Transcribed locally with whisper-cli (ggml-base.en.bin, 1 chunk(s))",
+            true,
+            Some(Err("Missing Python interpreter")),
+        );
+        assert!(err_note.contains("Missing Python interpreter"));
+        assert!(err_note.contains("Unattributed"));
+        assert!(
+            !err_note.contains("diarized "),
+            "Failed diarization note must never contain a success clause: {err_note}"
+        );
+    }
+
+    #[test]
+    fn shutdown_during_import_finishes_and_persists_diarized_segments() {
+        let fixture = crate::whisper::default_whisper_base_dir()
+            .join("fixtures")
+            .join("two_speakers_16k.wav");
+        let py = PathBuf::from(crate::diarize::default_diarization_python_path());
+        let model = PathBuf::from(crate::diarize::default_diarization_model_path());
+        let wbin = PathBuf::from(crate::whisper::default_whisper_binary_path());
+        if !fixture.is_file() || !py.is_file() || !model.is_file() || !wbin.is_file() {
+            return;
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        {
+            let mut ctrl = AppController::new(tmp.path().to_path_buf());
+            // Start real fixture import on a tracked worker thread, then immediately ask for shutdown
+            ctrl.start_tracked_import_job(fixture);
+            ctrl.request_shutdown_and_drain();
+        }
+
+        // Fresh process/controller reading from disk must see the finished 8 diarized segments
+        let reloaded = AppController::new(tmp.path().to_path_buf());
+        let m = &reloaded.data.meetings[0];
+        assert!(
+            m.diarized,
+            "Persisted meeting must be diarized after shutdown drain"
+        );
+        assert_eq!(
+            m.segments.len(),
+            8,
+            "Persisted meeting must contain all 8 finished segments"
+        );
+        let speakers: std::collections::HashSet<&str> =
+            m.segments.iter().map(|s| s.speaker_name.as_str()).collect();
+        assert_eq!(
+            speakers.len(),
+            2,
+            "Persisted segments must have 2 distinct speakers"
+        );
+        let note = m.transcription_note.as_deref().unwrap_or("");
+        assert!(
+            !note.to_lowercase().contains("unavailable") && note.contains("2 speaker(s)"),
+            "Persisted note must not contradict itself: {note}"
         );
     }
 }

@@ -1366,7 +1366,7 @@ function renderSettingsView() {
         </div>
         <div class="meta-row" style="margin-top:12px;">
           <span class="meta-pill green">Local Recreation Features: Speaker Diarization UI • Auto Detect Config • Parakeet Preset • Custom Words • Integrations</span>
-          <span class="meta-pill">Base Features: Local Notes • Templates • Markdown/JSON/TXT Export</span>
+          <span class="meta-pill">Base Features: Local Notes • Templates • Markdown/PDF/DOCX/JSON/TXT Export</span>
         </div>
       </div>`;
   } else {
@@ -1541,7 +1541,7 @@ function renderModal() {
         <div style="font-size:16px;font-weight:700;margin-bottom:6px;">About Meetily Pro (Independent Recreation)</div>
         <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:10px;"><strong>Version 1.11.2</strong> — Independent recreation built for Simple (Meetily Pro v1.11.2) and Full workspace modes. Not the signed vendor build.</p>
         <p style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">All state is persisted atomically under Application Support. API keys are stored separately and redacted from UI, toasts, and logs.</p>
-        <p style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:14px;">Capability status: Live microphone/system audio capture, ONNX diarization, local GGUF inference, and live cloud AI calls are not linked in this build and remain explicitly labeled.</p>
+        <p style="font-size:12px;color:var(--green-text);background:var(--green-soft);padding:8px 10px;border-radius:7px;margin-bottom:14px;">Capability status: Live microphone capture (cpal 16 kHz WAV), local Whisper transcription, WeSpeaker ResNet34 ONNX speaker diarization, local GGUF LLM summaries, Ollama/cloud AI providers, Markdown/PDF/DOCX/JSON/TXT export, NSWorkspace meeting detection, and always-on-top floating pill are active. Only system audio loopback (ScreenCaptureKit) remains unlinked.</p>
         <div style="text-align:right;"><button class="btn btn-primary btn-sm" onclick="ui.showAbout=false;renderModal()">Close</button></div>
       </div>
     </div>`;

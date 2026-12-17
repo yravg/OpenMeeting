@@ -144,7 +144,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     const aboutHtml = document.getElementById('modal-slot').innerHTML;
     assert.ok(aboutHtml.includes('Independent Recreation'), 'About must state independent recreation');
     assert.ok(aboutHtml.includes('1.11.2'), 'About must display version 1.11.2');
-    assert.ok(aboutHtml.includes('not linked'), 'About must disclose unlinked audio/model backends');
+    assert.ok(aboutHtml.includes('ScreenCaptureKit') && aboutHtml.includes('unlinked'), 'About must truthfully disclose remaining unlinked capability');
 
     const navHtmlSimple = document.getElementById('sidebar-nav').innerHTML;
     assert.ok(navHtmlSimple.includes('Home'));
@@ -381,6 +381,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(!JSON.stringify(saveLic.snapshot).includes(rawLicense), 'Raw license key must not leak in snapshot');
     sandbox.openSettingsTab('pro');
     const proHiddenHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(proHiddenHtml.includes('Markdown/PDF/DOCX/JSON/TXT Export'), 'PRO settings must list PDF and DOCX export formats');
     assert.ok(!proHiddenHtml.includes(rawLicense), 'Raw key must stay hidden before explicit Reveal');
     await sandbox.toggleRevealLicense();
     const proRevealedHtml = document.getElementById('main-content').innerHTML;
