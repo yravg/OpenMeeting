@@ -1,6 +1,10 @@
 use crate::audio::{probe_audio_metadata, LiveMicRecorder, LoopbackAudioServer};
 use crate::engine::*;
 use crate::gateway::{post_notification_if_enabled, GatewayHandle, GatewaySharedState};
+use crate::llm::{
+    check_llama_readiness, discover_ollama_models, download_gguf_model, generate_hosted_summary,
+    generate_local_llm_summary,
+};
 use crate::models::*;
 use crate::whisper::{check_whisper_readiness, download_ggml_model, transcribe_with_local_whisper};
 use chrono::Local;
@@ -10,6 +14,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -28,6 +33,8 @@ pub struct AppSnapshot {
     pub usage: UsageStats,
     pub models: Vec<ModelReadiness>,
     pub whisper: WhisperReadiness,
+    pub llama: LlamaReadiness,
+    pub ollama: OllamaStatus,
     pub capture: CaptureCapability,
     pub active_job: Option<ActiveJobState>,
     pub audio_server_port: u16,
@@ -64,6 +71,8 @@ pub struct AppController {
     pub shortcut_registered: bool,
     pub shortcut_status: String,
     pub last_import_path: Option<String>,
+    pub ollama_status: OllamaStatus,
+    pub summary_cancel_flag: Arc<AtomicBool>,
 }
 
 impl AppController {
@@ -81,6 +90,7 @@ impl AppController {
                 }
             }
         }
+        let ollama_endpoint = data.summary.ollama_endpoint.clone();
         let mut ctrl = Self {
             data_dir,
             data,
@@ -93,6 +103,13 @@ impl AppController {
             shortcut_registered: false,
             shortcut_status: "Not registered (headless/IPC mode)".into(),
             last_import_path: None,
+            ollama_status: OllamaStatus {
+                running: false,
+                endpoint: ollama_endpoint,
+                models: Vec::new(),
+                message: "Click Refresh Ollama Models to probe /api/tags.".into(),
+            },
+            summary_cancel_flag: Arc::new(AtomicBool::new(false)),
         };
         if ctrl.data.gateway.enabled {
             ctrl.sync_gateway_server();
@@ -181,6 +198,11 @@ impl AppController {
             &data_clone.transcription.whisper_models_dir,
             &data_clone.transcription.model,
         );
+        let llama = check_llama_readiness(
+            &data_clone.summary.llama_binary_path,
+            &data_clone.summary.llama_models_dir,
+            &data_clone.summary.model,
+        );
         let models = check_model_readiness(Path::new(&data_clone.transcription.whisper_models_dir));
         AppSnapshot {
             shows_pro_sidebar_nav: data_clone.ui_mode.shows_pro_sidebar_nav(),
@@ -189,6 +211,8 @@ impl AppController {
             data: data_clone,
             models,
             whisper,
+            llama,
+            ollama: self.ollama_status.clone(),
             capture: probe_capture_capability(),
             active_job: self.active_job.clone(),
             audio_server_port: self.audio_server.as_ref().map(|s| s.port).unwrap_or(0),
@@ -645,6 +669,11 @@ impl AppController {
                 if let Some(cp) = p.get("custom_prompt").and_then(Value::as_str) {
                     self.data.summary.custom_prompt = cp.to_string();
                 }
+                let use_deterministic = p
+                    .get("use_deterministic_fallback")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+
                 let Some(tpl) = self
                     .data
                     .templates
@@ -655,20 +684,53 @@ impl AppController {
                     return self.err_resp(id, "Selected template not found");
                 };
                 let sum_cfg = self.data.summary.clone();
-                if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
-                    let rec = generate_template_summary(m, &tpl, &sum_cfg);
-                    let label = if rec.is_deterministic_local {
-                        format!("Generated deterministic local summary using '{}'", tpl.name)
-                    } else {
-                        format!("Generated summary using '{}'", tpl.name)
-                    };
-                    m.summary = Some(rec);
-                    if let Err(e) = self.persist() {
-                        return self.err_resp(id, e);
+                let api_key = self.secrets.summary_api_key.clone();
+                self.summary_cancel_flag.store(false, Ordering::SeqCst);
+
+                let Some(meeting_snapshot) =
+                    self.data.meetings.iter().find(|m| m.id == mid).cloned()
+                else {
+                    return self.err_resp(id, "Meeting not found");
+                };
+
+                let result = if use_deterministic {
+                    Ok(generate_template_summary(&meeting_snapshot, &tpl, &sum_cfg))
+                } else if sum_cfg.provider == "Built-in AI (Local LLM)"
+                    || sum_cfg.provider == "Built-in AI"
+                {
+                    generate_local_llm_summary(
+                        &meeting_snapshot,
+                        &tpl,
+                        &sum_cfg,
+                        Some(&self.summary_cancel_flag),
+                    )
+                } else {
+                    generate_hosted_summary(&meeting_snapshot, &tpl, &sum_cfg, api_key.as_deref())
+                };
+
+                match result {
+                    Ok(rec) => {
+                        let label = if rec.is_deterministic_local {
+                            format!("Generated Deterministic Local Summary using '{}'", tpl.name)
+                        } else {
+                            format!(
+                                "Generated {} summary ({}) using '{}'",
+                                rec.generation_source, rec.model, tpl.name
+                            )
+                        };
+                        if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
+                            m.summary = Some(rec);
+                        }
+                        if let Err(e) = self.persist() {
+                            return self.err_resp(id, e);
+                        }
+                        self.ok_resp(id, Some(label), None)
                     }
-                    return self.ok_resp(id, Some(label), None);
+                    Err(e) => {
+                        let safe_err = sanitize_log_text(&e, &self.secrets);
+                        self.err_resp(id, safe_err)
+                    }
                 }
-                self.err_resp(id, "Meeting not found")
             }
 
             "update_summary_markdown" => {
@@ -814,6 +876,7 @@ impl AppController {
             }
 
             "cancel_job" => {
+                self.summary_cancel_flag.store(true, Ordering::SeqCst);
                 if let Some(job) = &mut self.active_job {
                     job.cancelled = true;
                     job.stage = "Cancelled".into();
@@ -1154,6 +1217,7 @@ impl AppController {
             }
 
             "update_summary_config" => {
+                let mut probe_ollama = false;
                 if let Some(v) = p.get("auto_summary").and_then(Value::as_bool) {
                     self.data.summary.auto_summary = v;
                 }
@@ -1162,12 +1226,25 @@ impl AppController {
                 }
                 if let Some(v) = p.get("provider").and_then(Value::as_str) {
                     self.data.summary.provider = v.to_string();
+                    if v == "Ollama" {
+                        probe_ollama = true;
+                    }
                 }
                 if let Some(v) = p.get("model").and_then(Value::as_str) {
                     self.data.summary.model = v.to_string();
                 }
+                if let Some(v) = p.get("llama_binary_path").and_then(Value::as_str) {
+                    self.data.summary.llama_binary_path = v.trim().to_string();
+                }
+                if let Some(v) = p.get("llama_models_dir").and_then(Value::as_str) {
+                    self.data.summary.llama_models_dir = v.trim().to_string();
+                }
+                if let Some(v) = p.get("cancel_drain_timeout_secs").and_then(Value::as_u64) {
+                    self.data.summary.cancel_drain_timeout_secs = (v as u32).clamp(5, 300);
+                }
                 if let Some(v) = p.get("ollama_endpoint").and_then(Value::as_str) {
                     self.data.summary.ollama_endpoint = v.to_string();
+                    probe_ollama = true;
                 }
                 if let Some(v) = p.get("custom_endpoint").and_then(Value::as_str) {
                     self.data.summary.custom_endpoint = v.to_string();
@@ -1186,10 +1263,57 @@ impl AppController {
                         Some(trimmed.to_string())
                     };
                 }
+                if probe_ollama {
+                    self.ollama_status = discover_ollama_models(&self.data.summary.ollama_endpoint);
+                }
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);
                 }
                 self.ok_resp(id, None, None)
+            }
+
+            "refresh_ollama_models" => {
+                self.ollama_status = discover_ollama_models(&self.data.summary.ollama_endpoint);
+                let msg = self.ollama_status.message.clone();
+                self.ok_resp(id, Some(msg), None)
+            }
+
+            "download_gguf_model" => {
+                let model_name = p
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&self.data.summary.model)
+                    .to_string();
+                let models_dir = PathBuf::from(&self.data.summary.llama_models_dir);
+                match download_gguf_model(&models_dir, &model_name) {
+                    Ok((path, size)) => {
+                        self.data.summary.model = model_name.clone();
+                        self.active_job = Some(ActiveJobState {
+                            id: format!("job-gguf-{}", Local::now().format("%H%M%S")),
+                            kind: "download".into(),
+                            label: format!("Downloaded {model_name}"),
+                            stage: format!(
+                                "Verified GGUF header ({:.1} MB) at {}",
+                                size as f64 / (1024.0 * 1024.0),
+                                path.display()
+                            ),
+                            progress: 100,
+                            cancelled: false,
+                            completed: true,
+                            error: None,
+                        });
+                        let _ = self.persist();
+                        self.ok_resp(
+                            id,
+                            Some(format!(
+                                "Downloaded and verified GGUF model {model_name} ({:.1} MB)",
+                                size as f64 / (1024.0 * 1024.0)
+                            )),
+                            None,
+                        )
+                    }
+                    Err(e) => self.err_resp(id, e),
+                }
             }
 
             "create_template" => {

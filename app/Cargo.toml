@@ -12,6 +12,7 @@ dirs = "6"
 cpal = "0.15"
 hound = "3.5"
 tiny_http = "0.12"
+ureq = { version = "2", features = ["json"] }
 global-hotkey = "0.6"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }

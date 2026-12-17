@@ -464,14 +464,13 @@
 const SPEAKER_COLORS = ['#171717', '#2563eb', '#059669', '#d97706', '#db2777', '#7c3aed'];
 const SUMMARY_LANGUAGES = ['Auto', 'English', 'Indonesian', 'Mandarin', 'Japanese', 'Spanish', 'French', 'German'];
 const SUMMARY_PROVIDERS = {
-  'Built-in AI': ['Qwen3.5-4B-Q4_K_M.gguf', 'Qwen3.5-2B-Q4_K_M.gguf', 'gemma-3-4b-it-Q4_K_M.gguf', 'gemma-3-1b-it-Q8_0.gguf'],
-  'Hosted AI': ['meetnote-hosted-standard'],
-  'Custom': ['custom-model'],
+  'Built-in AI (Local LLM)': ['Qwen2.5-0.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-3B-Instruct-Q4_K_M.gguf'],
   'Ollama': ['qwen2.5:7b', 'llama3.2:latest', 'gemma3:4b', 'phi4:latest'],
-  'Claude': ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
   'OpenAI': ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
+  'Anthropic': ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
   'Groq': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
   'OpenRouter': ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini'],
+  'Custom': ['custom-model'],
 };
 const ASR_PROVIDERS = {
   'Local Whisper': ['ggml-base.en.bin', 'ggml-tiny.en.bin', 'ggml-small.en.bin', 'ggml-small.bin', 'ggml-medium.en.bin', 'ggml-large-v3-turbo.bin'],
@@ -753,8 +752,11 @@ function renderSummaryBody(m, data) {
   if (!m.summary) {
     return `<div style="padding:40px 16px;text-align:center;color:var(--fg-muted);">
       <div style="font-size:15px;font-weight:600;color:var(--fg);margin-bottom:6px;">No summary generated yet</div>
-      <div style="font-size:12.5px;margin-bottom:14px;">Choose a template and click Re-generate Summary to build notes from this meeting's transcript.</div>
-      <button class="btn btn-primary btn-sm" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}'})">Generate Summary</button>
+      <div style="font-size:12.5px;margin-bottom:14px;">Choose a template and click Generate Summary to run the configured AI provider, or use the explicit Deterministic Local Summary fallback.</div>
+      <div style="display:flex;justify-content:center;gap:8px;">
+        <button class="btn btn-primary btn-sm" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}'})">Generate Summary</button>
+        <button class="btn btn-outline btn-sm" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',use_deterministic_fallback:true})">Deterministic Fallback</button>
+      </div>
     </div>`;
   }
   if (ui.editSummaryRaw) {
@@ -863,6 +865,7 @@ function renderMeetingWorkspace() {
           ${data.templates.map(t => `<option value="${esc(t.id)}" ${t.id === data.selected_template_id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
         </select>
         <button class="btn btn-primary btn-sm" id="btn-regenerate-summary" onclick="generateWithCustomPrompt('${esc(m.id)}')">Re-generate Summary</button>
+        <button class="btn btn-outline btn-sm" id="btn-deterministic-fallback" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',use_deterministic_fallback:true})">Deterministic Fallback</button>
         <select style="padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',language:this.value})">
           ${SUMMARY_LANGUAGES.map(l => `<option value="${l}" ${l === data.summary.summary_language ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
@@ -932,7 +935,9 @@ function renderMeetingWorkspace() {
         ${m.audio_size_bytes ? `<span class="meta-pill">${fmtBytes(m.audio_size_bytes)}</span>` : ''}
         ${m.audio_sample_rate ? `<span class="meta-pill">${m.audio_sample_rate} Hz • ${m.audio_channels || 1}ch${m.audio_bit_depth ? ' • ' + m.audio_bit_depth + '-bit' : ''}${m.audio_codec ? ' • ' + esc(m.audio_codec) : ''}</span>` : ''}
         ${m.diarized ? '<span class="meta-pill green">Speaker Diarization Config On</span>' : ''}
-        ${m.summary?.is_deterministic_local ? '<span class="meta-pill amber">Deterministic Local Summary</span>' : ''}
+        ${m.summary ? (m.summary.is_deterministic_local
+          ? '<span class="meta-pill amber" id="summary-source-badge">Deterministic Local Summary</span>'
+          : `<span class="meta-pill green" id="summary-source-badge">${esc(m.summary.generation_source || 'Local LLM')} • ${esc(m.summary.model)}${m.summary.generation_duration_ms ? ' • ' + (m.summary.generation_duration_ms / 1000).toFixed(1) + 's' : ''}</span>`) : ''}
       </div>
       ${m.transcription_note ? `<div style="font-size:11.5px;color:var(--fg-muted);">${esc(m.transcription_note)}</div>` : ''}
     </div>`;
@@ -1138,6 +1143,32 @@ function renderSettingsView() {
       </div>`;
   } else if (ui.settingsTab === 'summary') {
     const s = data.summary;
+    const llama = ui.snapshot.llama || { status: 'missing_binary', installed_models: [], message: '' };
+    const ollama = ui.snapshot.ollama || { running: false, models: [], message: '' };
+    const isLocalLlm = s.provider === 'Built-in AI (Local LLM)' || s.provider === 'Built-in AI';
+    const isOllama = s.provider === 'Ollama';
+    const isCloud = !isLocalLlm && !isOllama;
+    const ggufNames = [...new Set([
+      ...(llama.installed_models || []).map(m => m.name),
+      ...(SUMMARY_PROVIDERS['Built-in AI (Local LLM)'] || []),
+      s.model,
+    ].filter(Boolean))];
+    const ollamaNames = [...new Set([
+      ...(ollama.models || []),
+      ...(SUMMARY_PROVIDERS['Ollama'] || []),
+      s.model,
+    ].filter(Boolean))];
+    const modelOptions = isLocalLlm
+      ? ggufNames.map(name => {
+          const info = (llama.installed_models || []).find(im => im.name === name);
+          const tag = info
+            ? (info.valid_gguf ? ` (${(info.size_bytes / (1024 * 1024)).toFixed(0)} MB • GGUF OK)` : ' (INVALID GGUF)')
+            : ' (not installed)';
+          return `<option value="${esc(name)}" ${name === s.model ? 'selected' : ''}>${esc(name)}${tag}</option>`;
+        }).join('')
+      : (isOllama ? ollamaNames : (SUMMARY_PROVIDERS[s.provider] || [s.model]))
+          .map(m => `<option value="${esc(m)}" ${m === s.model ? 'selected' : ''}>${esc(m)}</option>`).join('');
+
     body = `
       <div class="card">
         <div class="card-title">Auto Summary & Language</div>
@@ -1156,24 +1187,55 @@ function renderSettingsView() {
       <div class="card">
         <div class="card-title">AI Provider Families</div>
         <div class="chip-row" style="margin-bottom:12px;">
-          ${Object.keys(SUMMARY_PROVIDERS).map(p => `<button class="chip ${s.provider === p ? 'active' : ''}" onclick="callIpc('update_summary_config',{provider:'${esc(p)}',model:SUMMARY_PROVIDERS['${esc(p)}'][0]})">${esc(p)}</button>`).join('')}
+          ${Object.keys(SUMMARY_PROVIDERS).map(p => `<button class="chip ${s.provider === p || (p === 'Built-in AI (Local LLM)' && s.provider === 'Built-in AI') ? 'active' : ''}" data-summary-provider="${esc(p)}" onclick="callIpc('update_summary_config',{provider:'${esc(p)}',model:SUMMARY_PROVIDERS['${esc(p)}'][0]})">${esc(p)}</button>`).join('')}
         </div>
+
+        ${isLocalLlm ? `
+          <div id="llama-readiness-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;background:${llama.status === 'ready' ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${llama.status === 'ready' ? 'var(--green-text)' : 'var(--amber-text)'};">
+            <strong>Local LLM (${esc(llama.status)}):</strong> ${esc(llama.message)}
+          </div>
+        ` : ''}
+
+        ${isOllama ? `
+          <div id="ollama-status-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:${ollama.running ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${ollama.running ? 'var(--green-text)' : 'var(--amber-text)'};">
+            <span><strong>Ollama:</strong> ${esc(ollama.message)}</span>
+            <button class="btn btn-outline btn-sm" id="btn-refresh-ollama" onclick="callIpc('refresh_ollama_models',{})">Refresh Ollama Models</button>
+          </div>
+        ` : ''}
+
+        ${isCloud && !s.has_api_key ? `
+          <div id="cloud-unconfigured-banner" style="padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--amber-soft);color:var(--amber-text);">
+            <span><strong>${esc(s.provider)} not configured:</strong> Add an API key below (stored in 0600 secrets file, never logged) or switch to Built-in AI (Local LLM).</span>
+            <button class="btn btn-outline btn-sm" onclick="callIpc('update_summary_config',{provider:'Built-in AI (Local LLM)',model:'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf'})">Use Local LLM</button>
+          </div>
+        ` : ''}
+
         <div class="form-grid">
           <div class="field"><label>Model</label>
-            <select onchange="callIpc('update_summary_config',{model:this.value})">
-              ${(SUMMARY_PROVIDERS[s.provider] || [s.model]).map(m => `<option ${m === s.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-            </select>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="sel-summary-model" style="flex:1;" onchange="callIpc('update_summary_config',{model:this.value})">
+                ${modelOptions}
+              </select>
+              ${isLocalLlm ? `<button class="btn btn-outline btn-sm" id="btn-download-gguf" onclick="callIpc('download_gguf_model',{model:document.getElementById('sel-summary-model').value})">Download Model</button>` : ''}
+            </div>
           </div>
-          <div class="field"><label>API Key ${s.has_api_key ? `(${esc(s.api_key_masked)})` : '(Redacted from state & logs)'}</label>
-            <input class="input" type="password" placeholder="${s.has_api_key ? 'Enter new key to replace...' : 'Optional API key...'}" onchange="callIpc('update_summary_config',{api_key:this.value});this.value=''" />
+          <div class="field"><label>API Key ${s.has_api_key ? `(${esc(s.api_key_masked)})` : '(Stored in 0600 secrets, never logged)'}</label>
+            <input class="input" id="inp-summary-api-key" type="password" placeholder="${s.has_api_key ? 'Enter new key to replace...' : 'Optional API key...'}" onchange="callIpc('update_summary_config',{api_key:this.value});this.value=''" />
+          </div>
+          <div class="field"><label>Llama CLI Binary Path (CPU build)</label>
+            <input class="input" id="inp-llama-bin" value="${esc(s.llama_binary_path || '')}" onchange="callIpc('update_summary_config',{llama_binary_path:this.value})" />
+          </div>
+          <div class="field"><label>GGUF Model Directory</label>
+            <input class="input" id="inp-llama-dir" value="${esc(s.llama_models_dir || '')}" onchange="callIpc('update_summary_config',{llama_models_dir:this.value})" />
           </div>
           <div class="field"><label>Ollama Endpoint</label>
             <input class="input" value="${esc(s.ollama_endpoint)}" onchange="callIpc('update_summary_config',{ollama_endpoint:this.value})" />
           </div>
-          <div class="field"><label>Custom Endpoint</label>
+          <div class="field"><label>Custom / OpenAI-Compatible Endpoint</label>
             <input class="input" value="${esc(s.custom_endpoint)}" onchange="callIpc('update_summary_config',{custom_endpoint:this.value})" />
           </div>
         </div>
+        <div style="margin-top:8px;font-size:11.5px;color:var(--fg-muted);">Cancel-drain timeout: ${s.cancel_drain_timeout_secs || 35}s • Installed GGUF files: ${(llama.installed_models || []).length}</div>
       </div>
 
       <div class="card">

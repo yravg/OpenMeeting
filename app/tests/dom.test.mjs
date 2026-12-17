@@ -223,19 +223,49 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.equal(meetingObj.segments[0].speaker_name, 'Maya Chen');
     assert.ok(meetingObj.segments[0].text.includes('Parakeet'));
 
-    // 7. Template selection & custom prompt reaching summary generation
-    const sumStd = await sandbox.callIpc('generate_summary', {
+    // 7. Template selection, explicit deterministic fallback, and real Local LLM summary generation
+    const sumDet = await sandbox.callIpc('generate_summary', {
       meeting_id: mid,
       template_id: 'standard_meeting',
       custom_prompt: 'Highlight security and compliance takeaways.',
+      use_deterministic_fallback: true,
     });
-    const mdStd = sumStd.snapshot.data.meetings.find(m => m.id === mid).summary.markdown;
-    assert.ok(mdStd.includes('## Key Decisions'));
-    assert.ok(mdStd.includes('Highlight security and compliance takeaways.'), 'Custom prompt must reach summary');
+    const detRec = sumDet.snapshot.data.meetings.find(m => m.id === mid).summary;
+    assert.equal(detRec.is_deterministic_local, true);
+    assert.equal(detRec.generation_source, 'Deterministic Local Summary');
+    assert.ok(detRec.markdown.includes('## Key Decisions'));
+    assert.ok(detRec.markdown.includes('Highlight security and compliance takeaways.'), 'Custom prompt must reach deterministic summary');
+
+    // Settings > Summary UI checks (GGUF selector, llama readiness banner, provider states)
+    sandbox.openSettingsTab('summary');
+    const sumSettingsHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(sumSettingsHtml.includes('id="llama-readiness-banner"'), 'Summary settings must render llama readiness banner');
+    assert.ok(sumSettingsHtml.includes('id="sel-summary-model"'), 'Summary settings must render GGUF model selector');
+    assert.ok(sumSettingsHtml.includes('id="inp-llama-bin"'), 'Summary settings must render llama binary path input');
+    assert.ok(sumSettingsHtml.includes('id="inp-llama-dir"'), 'Summary settings must render GGUF model dir input');
+    assert.ok(sumSettingsHtml.includes('id="btn-download-gguf"'), 'Summary settings must render Download Model button');
+
+    // Real Local LLM summary generation (if Qwen model & llama-cli are installed on this machine)
+    if (sumDet.snapshot.llama?.status === 'ready') {
+      const sumLlm = await sandbox.callIpc('generate_summary', {
+        meeting_id: mid,
+        template_id: 'standard_meeting',
+      });
+      assert.equal(sumLlm.ok, true, `Local LLM summary failed: ${sumLlm.error}`);
+      const llmRec = sumLlm.snapshot.data.meetings.find(m => m.id === mid).summary;
+      assert.equal(llmRec.is_deterministic_local, false);
+      assert.equal(llmRec.generation_source, 'Local LLM');
+      assert.ok(llmRec.markdown.includes('**Local LLM**'));
+      assert.notEqual(llmRec.markdown, detRec.markdown);
+    }
 
     // 7.5 Feature parity UI check: verify restored player, VU meters, confidence, Apply to all, custom prompt, collapsible sidebar
     await sandbox.selectMeeting(mid);
     const fullMeetingHtml = document.getElementById('main-content').innerHTML;
+    if (sumDet.snapshot.llama?.status === 'ready') {
+      assert.ok(fullMeetingHtml.includes('id="summary-source-badge"'), 'Meeting header must show summary source badge');
+      assert.ok(fullMeetingHtml.includes('Local LLM'), 'Meeting header badge must label Local LLM');
+    }
     for (const [idOrText, label] of [
       ['id="meeting-audio-player"', 'Audio player bar'],
       ['id="audio-play-btn"', 'Audio play/pause button'],
@@ -256,7 +286,11 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     }
     assert.ok(rawHtml.includes('id="btn-collapse-sidebar"'), 'Feature parity regression: missing collapsible sidebar button');
 
-    const sumStandup = await sandbox.callIpc('generate_summary', { meeting_id: mid, template_id: 'daily_standup' });
+    const sumStandup = await sandbox.callIpc('generate_summary', {
+      meeting_id: mid,
+      template_id: 'daily_standup',
+      use_deterministic_fallback: true,
+    });
     const mdStandup = sumStandup.snapshot.data.meetings.find(m => m.id === mid).summary.markdown;
     assert.ok(mdStandup.includes('## Yesterday'));
     assert.ok(mdStandup.includes('## Blockers'));

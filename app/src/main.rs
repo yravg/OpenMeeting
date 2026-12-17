@@ -2,6 +2,7 @@ mod audio;
 mod engine;
 mod gateway;
 mod ipc;
+mod llm;
 mod models;
 mod whisper;
 
@@ -481,7 +482,7 @@ mod tests {
         let s3 = generate_template_summary(meeting, retro_tpl, &data.summary);
 
         assert!(s1.is_deterministic_local);
-        assert!(s1.markdown.contains("Deterministic Local Template Summary"));
+        assert!(s1.markdown.contains("Deterministic Local Summary"));
         assert!(s1.markdown.contains("## Key Decisions"));
         assert!(s1.markdown.contains("## Action Items"));
 
@@ -937,5 +938,230 @@ mod tests {
             assert!(seg.audio_start_time >= 0.0 && seg.audio_start_time <= dur + 0.05);
             assert!(seg.audio_end_time >= seg.audio_start_time && seg.audio_end_time <= dur + 0.05);
         }
+    }
+
+    #[test]
+    fn template_prompt_builder_includes_sections_instructions_and_transcript() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctrl = AppController::new(tmp.path().to_path_buf());
+        let mut meeting = ctrl.data.meetings[0].clone();
+        meeting.segments.push(crate::models::TranscriptSegment {
+            id: 99,
+            timestamp: "01:42".into(),
+            audio_start_time: 102.0,
+            audio_end_time: 108.0,
+            speaker_key: "speaker_0".into(),
+            speaker_name: "".into(),
+            text: "We will verify the GGUF checksum before release.".into(),
+            confidence: 0.94,
+            hand_edited_speaker: false,
+        });
+        let tpl = ctrl
+            .data
+            .templates
+            .iter()
+            .find(|t| t.id == "standard_meeting")
+            .expect("standard template");
+        let mut cfg = ctrl.data.summary.clone();
+        cfg.custom_prompt = "Focus on release blockers.".into();
+
+        let prompt = crate::llm::build_summary_prompt(&meeting, tpl, &cfg);
+        for sec in &tpl.sections {
+            assert!(
+                prompt.contains(&format!("## {}", sec.title)),
+                "Prompt missing section heading: {}",
+                sec.title
+            );
+            assert!(
+                prompt.contains(&sec.instruction),
+                "Prompt missing section instruction: {}",
+                sec.instruction
+            );
+        }
+        assert!(prompt.contains("Focus on release blockers."));
+        assert!(prompt
+            .contains("[01:42] Unattributed: We will verify the GGUF checksum before release."));
+    }
+
+    #[test]
+    fn llm_output_parser_builds_template_structure_with_table_and_timestamps() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctrl = AppController::new(tmp.path().to_path_buf());
+        let mut meeting = ctrl.data.meetings[0].clone();
+        meeting.segments = vec![
+            crate::models::TranscriptSegment {
+                id: 1,
+                timestamp: "00:12".into(),
+                audio_start_time: 12.0,
+                audio_end_time: 18.0,
+                speaker_key: "speaker_0".into(),
+                speaker_name: "Elena".into(),
+                text: "We agreed to ship the local Whisper and Qwen pipeline.".into(),
+                confidence: 0.96,
+                hand_edited_speaker: true,
+            },
+            crate::models::TranscriptSegment {
+                id: 2,
+                timestamp: "00:45".into(),
+                audio_start_time: 45.0,
+                audio_end_time: 52.0,
+                speaker_key: "speaker_1".into(),
+                speaker_name: "Marcus".into(),
+                text: "I will publish the macOS bundle checksums today.".into(),
+                confidence: 0.93,
+                hand_edited_speaker: true,
+            },
+        ];
+        let tpl = ctrl
+            .data
+            .templates
+            .iter()
+            .find(|t| t.id == "standard_meeting")
+            .expect("standard template");
+
+        let model_reply = "\
+## Meeting Information
+2026-12-17 — Release Sync (1 min)
+
+## Attendees
+- Elena
+- Marcus
+
+## Key Decisions
+- Ship the local Whisper and Qwen pipeline.
+
+## Action Items
+| Owner | Task | Due Date |
+| --- | --- | --- |
+| Marcus | Publish the macOS bundle checksums today | TBD |
+";
+        let parsed = crate::llm::parse_llm_summary_into_template(model_reply, &meeting, tpl);
+        assert!(parsed.contains("## Key Decisions"));
+        assert!(parsed.contains("Ship the local Whisper and Qwen pipeline."));
+        assert!(parsed.contains("## Action Items"));
+        assert!(parsed.contains("Marcus"));
+        assert!(parsed.contains("Publish the macOS bundle checksums today"));
+        assert!(parsed.contains("00:45"));
+    }
+
+    #[test]
+    fn llama_readiness_reports_missing_binary_missing_model_and_ready() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing_bin = tmp.path().join("no-llama-cli");
+        let models = tmp.path().join("models");
+        std::fs::create_dir_all(&models).expect("mkdir");
+
+        // 1. Missing binary
+        let r1 = crate::llm::check_llama_readiness(
+            &missing_bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+        );
+        assert_eq!(r1.status, "missing_binary");
+        assert!(r1.message.to_lowercase().contains("missing llama binary"));
+
+        // 2. Binary present, missing model
+        let bin = tmp.path().join("llama-cli");
+        std::fs::write(&bin, b"stub").expect("write bin");
+        let r2 = crate::llm::check_llama_readiness(
+            &bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+        );
+        assert_eq!(r2.status, "missing_model");
+        assert!(r2.message.to_lowercase().contains("missing gguf model"));
+
+        // 3. Binary + valid GGUF magic + >= 1 MiB size => ready
+        let model_file = models.join("Qwen2.5-0.5B-Instruct-Q4_K_M.gguf");
+        let mut buf = vec![0u8; 1_050_000];
+        buf[0..4].copy_from_slice(b"GGUF");
+        std::fs::write(&model_file, &buf).expect("write gguf");
+        let r3 = crate::llm::check_llama_readiness(
+            &bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+        );
+        assert_eq!(r3.status, "ready");
+        assert!(r3.model_valid_gguf);
+    }
+
+    #[test]
+    fn e2e_local_llm_runs_real_qwen_and_generates_distinct_summary() {
+        let bin = PathBuf::from(crate::llm::default_llama_binary_path());
+        let models_dir = PathBuf::from(crate::llm::default_llama_models_dir());
+        let model_name = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf";
+        let model_path = models_dir.join(model_name);
+        if !bin.is_file() || !model_path.is_file() {
+            return;
+        }
+
+        // 1. Direct short completion test against real llama-cli + Qwen2.5-0.5B
+        let (reply, ms) = crate::llm::run_llama_cli(
+            &bin,
+            &model_path,
+            "Say hello in one short sentence.",
+            64,
+            35,
+            None,
+        )
+        .expect("real llama-cli short completion");
+        assert!(
+            !reply.trim().is_empty(),
+            "Expected non-empty LLM completion"
+        );
+        assert!(ms < 35_000);
+
+        // 2. Generate Local LLM summary on a meeting with real transcript and verify it is
+        // labelled Local LLM and differs from the deterministic template summary
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        let mid = ctrl.data.meetings[0].id.clone();
+
+        let det_resp = ctrl.handle_request(IpcRequest {
+            id: 60,
+            cmd: "generate_summary".into(),
+            payload: json!({
+                "meeting_id": mid,
+                "template_id": "standard_meeting",
+                "use_deterministic_fallback": true
+            }),
+        });
+        assert!(
+            det_resp.ok,
+            "Deterministic fallback failed: {:?}",
+            det_resp.error
+        );
+        let det_sum = ctrl.data.meetings[0]
+            .summary
+            .clone()
+            .expect("deterministic summary");
+        assert!(det_sum.is_deterministic_local);
+        assert_eq!(det_sum.generation_source, "Deterministic Local Summary");
+
+        let llm_resp = ctrl.handle_request(IpcRequest {
+            id: 61,
+            cmd: "generate_summary".into(),
+            payload: json!({
+                "meeting_id": mid,
+                "template_id": "standard_meeting"
+            }),
+        });
+        assert!(
+            llm_resp.ok,
+            "Local LLM summary failed: {:?}",
+            llm_resp.error
+        );
+        let llm_sum = ctrl.data.meetings[0]
+            .summary
+            .clone()
+            .expect("local llm summary");
+        assert!(!llm_sum.is_deterministic_local);
+        assert_eq!(llm_sum.generation_source, "Local LLM");
+        assert_eq!(llm_sum.model, model_name);
+        assert!(llm_sum.markdown.contains("**Local LLM**"));
+        assert_ne!(
+            llm_sum.markdown, det_sum.markdown,
+            "Local LLM summary must differ from deterministic template summary"
+        );
     }
 }

@@ -73,6 +73,10 @@ pub struct SummaryRecord {
     pub model: String,
     pub language: String,
     pub is_deterministic_local: bool,
+    #[serde(default)]
+    pub generation_source: String,
+    #[serde(default)]
+    pub generation_duration_ms: Option<u64>,
     pub generated_at: String,
     pub markdown: String,
 }
@@ -217,6 +221,10 @@ pub struct SummaryConfig {
     pub summary_language: String,
     pub provider: String,
     pub model: String,
+    #[serde(default = "crate::llm::default_llama_binary_path")]
+    pub llama_binary_path: String,
+    #[serde(default = "crate::llm::default_llama_models_dir")]
+    pub llama_models_dir: String,
     pub ollama_endpoint: String,
     pub custom_endpoint: String,
     pub has_api_key: bool,
@@ -325,6 +333,34 @@ pub struct WhisperReadiness {
     pub model_path: String,
     pub model_size_bytes: u64,
     pub installed_models: Vec<InstalledModelInfo>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledGgufModel {
+    pub name: String,
+    pub size_bytes: u64,
+    pub valid_gguf: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlamaReadiness {
+    pub status: String,
+    pub binary_exists: bool,
+    pub binary_path: String,
+    pub model_exists: bool,
+    pub model_valid_gguf: bool,
+    pub model_path: String,
+    pub model_size_bytes: u64,
+    pub installed_models: Vec<InstalledGgufModel>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OllamaStatus {
+    pub running: bool,
+    pub endpoint: String,
+    pub models: Vec<String>,
     pub message: String,
 }
 
@@ -887,8 +923,10 @@ impl AppData {
             summary: SummaryConfig {
                 auto_summary: true,
                 summary_language: "English".into(),
-                provider: "Built-in AI".into(),
-                model: "Qwen3.5-4B-Q4_K_M.gguf".into(),
+                provider: "Built-in AI (Local LLM)".into(),
+                model: crate::llm::default_gguf_model_name(),
+                llama_binary_path: crate::llm::default_llama_binary_path(),
+                llama_models_dir: crate::llm::default_llama_models_dir(),
                 ollama_endpoint: "http://localhost:11434".into(),
                 custom_endpoint: "http://localhost:8178/v1".into(),
                 has_api_key: false,

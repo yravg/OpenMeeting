@@ -279,12 +279,13 @@ pub fn generate_template_summary(
 ) -> SummaryRecord {
     let mut speakers: Vec<String> = Vec::new();
     for seg in &meeting.segments {
-        if !speakers.contains(&seg.speaker_name) {
-            speakers.push(seg.speaker_name.clone());
+        let sp = crate::llm::normalize_speaker_name(&seg.speaker_name);
+        if !speakers.contains(&sp) {
+            speakers.push(sp);
         }
     }
     if speakers.is_empty() {
-        speakers.push("Unassigned".into());
+        speakers.push("Unattributed".into());
     }
 
     let decisions: Vec<&TranscriptSegment> = meeting
@@ -313,29 +314,14 @@ pub fn generate_template_summary(
         })
         .collect();
 
-    let is_deterministic = !summary_cfg.has_api_key
-        && matches!(
-            summary_cfg.provider.as_str(),
-            "Built-in AI"
-                | "Hosted AI"
-                | "OpenAI"
-                | "Claude"
-                | "Groq"
-                | "OpenRouter"
-                | "Custom"
-                | "Ollama"
-        );
+    let is_deterministic = true;
 
     let mut md = String::new();
-    if is_deterministic {
-        md.push_str(&format!(
-            "> **Deterministic Local Template Summary** — No live AI provider is currently connected for `{}` (`{}`). Structured directly from the `{}` template and transcript segments (Language: {}).\n\n",
-            summary_cfg.provider,
-            summary_cfg.model,
-            template.name,
-            summary_cfg.summary_language
-        ));
-    }
+    md.push_str(&format!(
+        "> **Deterministic Local Summary** — Structured directly from the `{}` template and transcript segments without an AI model (Language: {}).\n\n",
+        template.name,
+        summary_cfg.summary_language
+    ));
 
     let dur_label = meeting
         .duration_seconds
@@ -412,20 +398,18 @@ pub fn generate_template_summary(
                     md.push_str(&format!("| {blanks} |\n"));
                 } else {
                     for row in rows {
+                        let speaker = crate::llm::normalize_speaker_name(&row.speaker_name);
                         let snippet: String = row.text.chars().take(68).collect();
                         let line = match col_count {
-                            2 => format!("| **{}** | {} |", row.speaker_name, snippet),
-                            3 => format!(
-                                "| **{}** | {} | {} |",
-                                row.speaker_name, snippet, row.timestamp
-                            ),
+                            2 => format!("| **{}** | {} ({}) |", speaker, snippet, row.timestamp),
+                            3 => format!("| **{}** | {} | {} |", speaker, snippet, row.timestamp),
                             4 => format!(
                                 "| **{}** | {} | TBD | {} |",
-                                row.speaker_name, snippet, row.timestamp
+                                speaker, snippet, row.timestamp
                             ),
                             _ => format!(
                                 "| **{}** | {} | TBD | \"{}\" | {} |",
-                                row.speaker_name, snippet, snippet, row.timestamp
+                                speaker, snippet, snippet, row.timestamp
                             ),
                         };
                         md.push_str(&line);
@@ -470,10 +454,12 @@ pub fn generate_template_summary(
     SummaryRecord {
         template_id: template.id.clone(),
         template_name: template.name.clone(),
-        provider: summary_cfg.provider.clone(),
-        model: summary_cfg.model.clone(),
+        provider: "Deterministic Local Summary".to_string(),
+        model: "deterministic-template".to_string(),
         language: summary_cfg.summary_language.clone(),
         is_deterministic_local: is_deterministic,
+        generation_source: "Deterministic Local Summary".to_string(),
+        generation_duration_ms: Some(0),
         generated_at: Local::now().format("%Y-%m-%d %H:%M").to_string(),
         markdown: md.trim_end().to_string(),
     }
