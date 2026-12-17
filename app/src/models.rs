@@ -374,10 +374,37 @@ pub struct ModelReadiness {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioDeviceInfo {
+    pub name: String,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u16>,
+    pub is_default: bool,
+    pub is_input: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptureCapability {
     pub live_audio_supported: bool,
     pub mic_devices: Vec<String>,
     pub system_devices: Vec<String>,
+    #[serde(default)]
+    pub mic_device_details: Vec<AudioDeviceInfo>,
+    #[serde(default)]
+    pub output_device_details: Vec<AudioDeviceInfo>,
+    #[serde(default)]
+    pub active_mic_device: Option<String>,
+    pub status_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeetingDetectionState {
+    pub enabled: bool,
+    pub running: bool,
+    pub detected_apps: Vec<String>,
+    pub last_checked_at: Option<String>,
+    pub auto_started_count: u32,
+    pub pending_start_seconds: Option<u32>,
+    pub pending_end_seconds: Option<u32>,
     pub status_message: String,
 }
 

@@ -660,20 +660,52 @@ pub struct LiveMicRecorder {
     _stream: cpal::Stream,
     writer: Arc<Mutex<Option<hound::WavWriter<std::io::BufWriter<File>>>>>,
     pub output_path: PathBuf,
+    pub active_device_name: String,
     pub level_bits: Arc<AtomicU32>,
     pub sample_count: Arc<AtomicU32>,
     pub active: Arc<AtomicBool>,
 }
 
 impl LiveMicRecorder {
-    pub fn start(output_path: PathBuf) -> Result<Self, String> {
+    pub fn start(
+        output_path: PathBuf,
+        preferred_device_name: Option<&str>,
+    ) -> Result<Self, String> {
         let host = cpal::default_host();
-        let device = host.default_input_device().ok_or_else(|| {
-            "No microphone input device found. Grant microphone permission in System Settings > Privacy & Security > Microphone.".to_string()
-        })?;
+        let requested = preferred_device_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "System Default Microphone");
+
+        let device = if let Some(target_name) = requested {
+            let devs = host
+                .input_devices()
+                .map_err(|e| format!("Failed to enumerate audio input devices: {e}"))?;
+            let mut matched = None;
+            for d in devs {
+                if let Ok(n) = d.name() {
+                    if n == target_name {
+                        matched = Some(d);
+                        break;
+                    }
+                }
+            }
+            matched.ok_or_else(|| {
+                format!(
+                    "Selected microphone device '{target_name}' was not found among available cpal input devices."
+                )
+            })?
+        } else {
+            host.default_input_device().ok_or_else(|| {
+                "No microphone input device found. Grant microphone permission in System Settings > Privacy & Security > Microphone.".to_string()
+            })?
+        };
+
+        let active_device_name = device
+            .name()
+            .unwrap_or_else(|_| "Default Input Device".to_string());
         let supported = device.default_input_config().map_err(|e| {
             format!(
-                "Microphone access denied or unavailable ({e}). Enable Microphone permission in System Settings > Privacy & Security > Microphone."
+                "Cannot open microphone device '{active_device_name}' ({e}). Check device availability and Microphone permission in System Settings > Privacy & Security > Microphone."
             )
         })?;
         let in_rate = supported.sample_rate().0;
@@ -792,6 +824,7 @@ impl LiveMicRecorder {
             _stream: stream,
             writer,
             output_path,
+            active_device_name,
             level_bits,
             sample_count,
             active,
@@ -822,22 +855,66 @@ impl LiveMicRecorder {
     }
 }
 
-pub fn list_input_devices() -> Vec<String> {
+pub fn enumerate_input_devices() -> Vec<crate::models::AudioDeviceInfo> {
     let host = cpal::default_host();
-    let mut names = Vec::new();
+    let default_name = host.default_input_device().and_then(|d| d.name().ok());
+    let mut out = Vec::new();
     if let Ok(devs) = host.input_devices() {
         for d in devs {
-            if let Ok(n) = d.name() {
-                if !names.contains(&n) {
-                    names.push(n);
+            if let Ok(name) = d.name() {
+                if out
+                    .iter()
+                    .any(|x: &crate::models::AudioDeviceInfo| x.name == name)
+                {
+                    continue;
                 }
+                let (sample_rate, channels) = d
+                    .default_input_config()
+                    .map(|c| (Some(c.sample_rate().0), Some(c.channels())))
+                    .unwrap_or((None, None));
+                let is_default = default_name.as_deref() == Some(name.as_str());
+                out.push(crate::models::AudioDeviceInfo {
+                    name,
+                    sample_rate,
+                    channels,
+                    is_default,
+                    is_input: true,
+                });
             }
         }
     }
-    if names.is_empty() {
-        names.push("System Default Microphone".into());
+    out
+}
+
+pub fn enumerate_output_devices() -> Vec<crate::models::AudioDeviceInfo> {
+    let host = cpal::default_host();
+    let default_name = host.default_output_device().and_then(|d| d.name().ok());
+    let mut out = Vec::new();
+    if let Ok(devs) = host.output_devices() {
+        for d in devs {
+            if let Ok(name) = d.name() {
+                if out
+                    .iter()
+                    .any(|x: &crate::models::AudioDeviceInfo| x.name == name)
+                {
+                    continue;
+                }
+                let (sample_rate, channels) = d
+                    .default_output_config()
+                    .map(|c| (Some(c.sample_rate().0), Some(c.channels())))
+                    .unwrap_or((None, None));
+                let is_default = default_name.as_deref() == Some(name.as_str());
+                out.push(crate::models::AudioDeviceInfo {
+                    name,
+                    sample_rate,
+                    channels,
+                    is_default,
+                    is_input: false,
+                });
+            }
+        }
     }
-    names
+    out
 }
 
 /// Loopback-only (`127.0.0.1:0`) HTTP server serving meeting audio files with `Range` support

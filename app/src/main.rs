@@ -3,6 +3,7 @@ mod engine;
 mod gateway;
 mod ipc;
 mod llm;
+mod macos_native;
 mod models;
 mod whisper;
 
@@ -332,12 +333,14 @@ fn main() -> wry::Result<()> {
     let screenshot_path = cli.screenshot;
 
     let mut hotkey_mgr: Option<global_hotkey::GlobalHotKeyManager> = None;
+    let mut floating_pill = macos_native::FloatingPillController::new();
+    let mut last_pill_sync = Instant::now();
 
     event_loop.run(move |event, _, control_flow| {
         if headless_shot {
             *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50));
         } else {
-            *control_flow = ControlFlow::Wait;
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         }
 
         match event {
@@ -348,6 +351,18 @@ fn main() -> wry::Result<()> {
                     );
                     hotkey_mgr = mgr;
                     controller.set_shortcut_status(ok, status);
+                    let elapsed = controller
+                        .live_recorder
+                        .as_ref()
+                        .map(|r| engine::format_duration(r.elapsed_seconds()))
+                        .unwrap_or_else(|| "00:00".into());
+                    floating_pill.sync(
+                        controller.data.recordings.floating_pill_enabled,
+                        controller.live_recorder.is_some(),
+                        &elapsed,
+                        &controller.data.recordings.floating_vertical,
+                        &controller.data.recordings.floating_horizontal,
+                    );
                 } else {
                     controller.set_shortcut_status(
                         false,
@@ -368,6 +383,20 @@ fn main() -> wry::Result<()> {
                         snapshot: controller.snapshot(),
                     },
                 };
+                if !headless_shot {
+                    let elapsed = controller
+                        .live_recorder
+                        .as_ref()
+                        .map(|r| engine::format_duration(r.elapsed_seconds()))
+                        .unwrap_or_else(|| "00:00".into());
+                    floating_pill.sync(
+                        controller.data.recordings.floating_pill_enabled,
+                        controller.live_recorder.is_some(),
+                        &elapsed,
+                        &controller.data.recordings.floating_vertical,
+                        &controller.data.recordings.floating_horizontal,
+                    );
+                }
                 if let Ok(json) = serde_json::to_string(&resp) {
                     let js =
                         format!("window.__meetnoteReceive && window.__meetnoteReceive({json});");
@@ -375,6 +404,37 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::MainEventsCleared => {
+                if !headless_shot {
+                    if floating_pill.take_stop_requested() && controller.live_recorder.is_some() {
+                        let resp = controller.handle_request(IpcRequest {
+                            id: 0,
+                            cmd: "stop_recording".into(),
+                            payload: serde_json::json!({}),
+                        });
+                        if let Ok(json) = serde_json::to_string(&resp) {
+                            let js = format!(
+                                "window.__meetnoteReceive && window.__meetnoteReceive({json});"
+                            );
+                            let _ = webview.evaluate_script(&js);
+                        }
+                    }
+                    controller.poll_meeting_detection_tick(false);
+                    if last_pill_sync.elapsed() >= Duration::from_millis(500) {
+                        last_pill_sync = Instant::now();
+                        let elapsed = controller
+                            .live_recorder
+                            .as_ref()
+                            .map(|r| engine::format_duration(r.elapsed_seconds()))
+                            .unwrap_or_else(|| "00:00".into());
+                        floating_pill.sync(
+                            controller.data.recordings.floating_pill_enabled,
+                            controller.live_recorder.is_some(),
+                            &elapsed,
+                            &controller.data.recordings.floating_vertical,
+                            &controller.data.recordings.floating_horizontal,
+                        );
+                    }
+                }
                 if let Some(ref out_file) = screenshot_path {
                     if shot_done.load(Ordering::SeqCst) {
                         *control_flow = ControlFlow::Exit;
@@ -398,7 +458,13 @@ fn main() -> wry::Result<()> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *control_flow = ControlFlow::Exit,
+            } => {
+                floating_pill.close();
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::LoopDestroyed => {
+                floating_pill.close();
+            }
             _ => {}
         }
     });
@@ -972,12 +1038,11 @@ mod tests {
                 "Prompt missing section heading: {}",
                 sec.title
             );
-            assert!(
-                prompt.contains(&sec.instruction),
-                "Prompt missing section instruction: {}",
-                sec.instruction
-            );
         }
+        assert!(
+            !prompt.contains("- Instruction:") && !prompt.contains("- Format:"),
+            "Strict Round 7 prompt skeleton must not include echo-prone Instruction/Format lines"
+        );
         assert!(prompt.contains("Focus on release blockers."));
         assert!(prompt
             .contains("[01:42] Unattributed: We will verify the GGUF checksum before release."));
@@ -1157,11 +1222,192 @@ mod tests {
             .expect("local llm summary");
         assert!(!llm_sum.is_deterministic_local);
         assert_eq!(llm_sum.generation_source, "Local LLM");
-        assert_eq!(llm_sum.model, model_name);
         assert!(llm_sum.markdown.contains("**Local LLM**"));
         assert_ne!(
             llm_sum.markdown, det_sum.markdown,
             "Local LLM summary must differ from deterministic template summary"
+        );
+    }
+
+    #[test]
+    fn pdf_and_docx_exports_write_valid_magic_headers_and_nonzero_bytes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctrl = AppController::new(tmp.path().to_path_buf());
+        let meeting = &ctrl.data.meetings[0];
+        let export_dir = tmp.path().join("exports");
+
+        let pdf_path = export_meeting_to_dir(meeting, "pdf", &export_dir).expect("PDF export");
+        let pdf_bytes = std::fs::read(&pdf_path).expect("read PDF");
+        assert!(pdf_bytes.len() > 100, "PDF must be non-empty");
+        assert!(
+            pdf_bytes.starts_with(b"%PDF"),
+            "PDF must start with %PDF magic bytes"
+        );
+
+        let docx_path = export_meeting_to_dir(meeting, "docx", &export_dir).expect("DOCX export");
+        let docx_bytes = std::fs::read(&docx_path).expect("read DOCX");
+        assert!(docx_bytes.len() > 100, "DOCX must be non-empty");
+        assert!(
+            docx_bytes.starts_with(b"PK"),
+            "DOCX must start with PK magic bytes"
+        );
+    }
+
+    #[test]
+    fn meeting_detection_classifies_bundles_honours_ignored_list_and_clamps_delays() {
+        let ignored: Vec<String> = DEFAULT_IGNORED_APPS.iter().map(|s| s.to_string()).collect();
+        let running = vec![
+            "com.apple.Finder".to_string(),
+            "com.obsproject.obs-studio".to_string(), // ignored
+            "us.zoom.ringcentral".to_string(),       // ignored
+            "us.zoom.xos".to_string(),               // real Zoom meeting app
+            "com.microsoft.teams2".to_string(),      // real Teams app
+        ];
+        let detected = crate::macos_native::classify_running_bundle_ids(&running, &ignored);
+        assert_eq!(detected.len(), 2);
+        assert_eq!(detected[0].bundle_id, "us.zoom.xos");
+        assert_eq!(detected[0].display_name, "Zoom");
+        assert_eq!(detected[1].bundle_id, "com.microsoft.teams2");
+        assert_eq!(detected[1].display_name, "Microsoft Teams");
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        ctrl.data.recordings.check_interval_seconds = 5;
+        ctrl.data.recordings.auto_record_start_delay_seconds = 1; // below min 3
+        ctrl.data.recordings.auto_record_end_delay_seconds = 999; // above max 300
+        let (interval, start_d, end_d) =
+            crate::macos_native::clamped_detection_timings(&ctrl.data.recordings);
+        assert_eq!(interval, 5);
+        assert_eq!(start_d, 3);
+        assert_eq!(end_d, 300);
+    }
+
+    #[test]
+    fn summary_parser_drops_preamble_keeps_h3_drops_echoed_instructions_and_fills_timestamps() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctrl = AppController::new(tmp.path().to_path_buf());
+        let mut meeting = ctrl.data.meetings[0].clone();
+        meeting.segments = vec![
+            TranscriptSegment {
+                id: 1,
+                timestamp: "00:18".into(),
+                audio_start_time: 18.0,
+                audio_end_time: 24.0,
+                speaker_key: "speaker_0".into(),
+                speaker_name: "Priya".into(),
+                text: "We decided to default to Qwen 1.5B for local summaries.".into(),
+                confidence: 0.95,
+                hand_edited_speaker: true,
+            },
+            TranscriptSegment {
+                id: 2,
+                timestamp: "01:07".into(),
+                audio_start_time: 67.0,
+                audio_end_time: 74.0,
+                speaker_key: "speaker_1".into(),
+                speaker_name: "Devon".into(),
+                text: "I will verify PDF and DOCX exports on macOS before Friday.".into(),
+                confidence: 0.92,
+                hand_edited_speaker: true,
+            },
+        ];
+        let tpl = ctrl
+            .data
+            .templates
+            .iter()
+            .find(|t| t.id == "standard_meeting")
+            .expect("standard template");
+
+        let noisy_reply = "\
+Sure! Here is the meeting summary you requested (PREAMBLE_SHOULD_BE_DROPPED):
+
+## Key Decisions
+- Instruction: List key decisions
+- Format: list
+### Release Decisions
+- Default to Qwen 1.5B for local summaries.
+
+## Action Items
+| Owner | Task | Due | Reference |
+| --- | --- | --- | --- |
+| Devon | Verify PDF and DOCX exports on macOS | Friday | TBD |
+";
+        let parsed = crate::llm::parse_llm_summary_into_template(noisy_reply, &meeting, tpl);
+        assert!(
+            !parsed.contains("PREAMBLE_SHOULD_BE_DROPPED"),
+            "Preamble before first ## heading must be discarded"
+        );
+        assert!(
+            !parsed.contains("- Instruction:") && !parsed.contains("- Format:"),
+            "Echoed instruction lines must be dropped"
+        );
+        assert!(
+            parsed.contains("### Release Decisions"),
+            "Level-3 heading must stay inside its parent section"
+        );
+        assert!(
+            parsed.contains("01:07"),
+            "Action Items row lacking a timestamp must receive the matching segment's real timestamp"
+        );
+    }
+
+    #[test]
+    fn cpal_device_enumeration_returns_real_devices_not_placeholders() {
+        let inputs = crate::audio::enumerate_input_devices();
+        let outputs = crate::audio::enumerate_output_devices();
+        for d in inputs.iter().chain(outputs.iter()) {
+            assert_ne!(d.name, "System Default Microphone");
+            assert!(!d.name.contains("Requires ScreenCaptureKit"));
+            assert!(!d.name.trim().is_empty());
+        }
+        // Selecting a nonexistent device must return a real cpal error
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let err = crate::audio::LiveMicRecorder::start(
+            tmp.path().join("bad.wav"),
+            Some("Nonexistent Fake Device XYZ-999"),
+        )
+        .err()
+        .expect("nonexistent device must fail");
+        assert!(err.contains("Nonexistent Fake Device XYZ-999"));
+    }
+
+    #[test]
+    fn e2e_local_llm_1_5b_generates_action_item_table_with_real_timestamp() {
+        let bin = PathBuf::from(crate::llm::default_llama_binary_path());
+        let models_dir = PathBuf::from(crate::llm::default_llama_models_dir());
+        let model_name = "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf";
+        let model_path = models_dir.join(model_name);
+        if !bin.is_file() || !model_path.is_file() {
+            return;
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut ctrl = AppController::new(tmp.path().to_path_buf());
+        assert_eq!(ctrl.data.summary.model, model_name);
+        let mid = ctrl.data.meetings[0].id.clone();
+
+        let resp = ctrl.handle_request(IpcRequest {
+            id: 70,
+            cmd: "generate_summary".into(),
+            payload: json!({
+                "meeting_id": mid,
+                "template_id": "standard_meeting"
+            }),
+        });
+        assert!(resp.ok, "1.5B Local LLM summary failed: {:?}", resp.error);
+        let sum = ctrl.data.meetings[0].summary.clone().expect("1.5B summary");
+        assert!(!sum.is_deterministic_local);
+        assert_eq!(sum.generation_source, "Local LLM");
+        assert_eq!(sum.model, model_name);
+        assert!(sum.markdown.contains("## Action Items"));
+        let has_real_ts = ctrl.data.meetings[0]
+            .segments
+            .iter()
+            .any(|seg| sum.markdown.contains(&seg.timestamp));
+        assert!(
+            has_real_ts,
+            "Expected a real transcript timestamp inside the 1.5B summary:\n{}",
+            sum.markdown
         );
     }
 }

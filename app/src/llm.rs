@@ -36,7 +36,9 @@ pub fn default_llama_models_dir() -> String {
 pub fn default_gguf_model_name() -> String {
     let dir = PathBuf::from(default_llama_models_dir());
     let preferred = [
+        "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
         "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+        "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
         "Qwen3.5-2B-Q4_K_M.gguf",
         "Qwen3.5-4B-Q4_K_M.gguf",
         "gemma-3-1b-it-Q8_0.gguf",
@@ -53,7 +55,7 @@ pub fn default_gguf_model_name() -> String {
     {
         return first.name;
     }
-    "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf".to_string()
+    "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf".to_string()
 }
 
 /// Verifies a local GGUF file has a real size (>= 1 MiB) and the `GGUF` 4-byte magic header.
@@ -238,55 +240,68 @@ pub fn normalize_speaker_name(raw: &str) -> String {
     }
 }
 
-/// Builds the full structured prompt from the selected template's sections, instructions,
-/// table formats, real transcript segments (with known speaker names or `Unattributed`),
-/// and optional custom prompt.
+/// Builds the strict Round 7 prompt skeleton without `- Instruction:` or `- Format:` lines
+/// (which small models tend to echo as content).
 pub fn build_summary_prompt(
     meeting: &Meeting,
     template: &SummaryTemplate,
     summary_cfg: &SummaryConfig,
 ) -> String {
-    let dur = meeting
-        .duration_seconds
-        .map(format_duration)
-        .unwrap_or_else(|| "Unknown".to_string());
-
     let mut prompt = String::new();
-    prompt.push_str(&format!(
-        "You are a concise meeting assistant. Write a structured Markdown meeting summary in {}.\n",
-        summary_cfg.summary_language
-    ));
-    prompt.push_str(&format!(
-        "Meeting Title: {}\nDate: {}\nDuration: {}\nTemplate: {} ({})\n\n",
-        meeting.title, meeting.created_at, dur, template.name, template.description
-    ));
+    prompt.push_str(
+        "Write the meeting summary now. Output the Markdown body only, starting with the first heading.\n",
+    );
+    prompt.push_str("Never output explanations, preambles, or the instructions themselves.\n");
+    if !summary_cfg.summary_language.eq_ignore_ascii_case("English")
+        && !summary_cfg.summary_language.eq_ignore_ascii_case("Auto")
+    {
+        prompt.push_str(&format!(
+            "Write all content in {}.\n",
+            summary_cfg.summary_language
+        ));
+    }
+    prompt.push_str("\nUse these headings exactly once each, in this order:\n");
 
-    prompt.push_str("Follow these exact Markdown sections in order:\n");
     for sec in &template.sections {
         prompt.push_str(&format!("## {}\n", sec.title));
-        prompt.push_str(&format!("- Instruction: {}\n", sec.instruction));
-        prompt.push_str(&format!("- Format: {}\n", sec.format));
-        if let Some(ref fmt) = sec.item_format {
-            prompt.push_str(&format!("- Table header format:\n{}\n", fmt));
-            if sec.title.to_lowercase().contains("action")
-                || sec.title.to_lowercase().contains("next")
-            {
-                prompt.push_str(
-                    "- Include the real reference timestamp [MM:SS] from the transcript in each row.\n",
-                );
+        let lower = sec.title.to_lowercase();
+        match sec.format.as_str() {
+            "table" => {
+                let header_row = sec
+                    .item_format
+                    .as_deref()
+                    .and_then(|f| f.lines().next())
+                    .map(str::trim)
+                    .unwrap_or(
+                        "| Owner | Task | Due | Reference Transcript Segment | Segment Time stamp |",
+                    );
+                if lower.contains("action") || lower.contains("next") {
+                    prompt.push_str(&format!(
+                        "(a Markdown table whose header row is exactly: {header_row}\nand whose rows use a real timestamp from the transcript in the last column)\n"
+                    ));
+                } else {
+                    prompt.push_str(&format!(
+                        "(a Markdown table whose header row is exactly: {header_row})\n"
+                    ));
+                }
+            }
+            "list" => {
+                prompt.push_str("(a bullet list)\n");
+            }
+            _ => {
+                prompt.push_str("(one paragraph)\n");
             }
         }
-        prompt.push('\n');
     }
 
     if !summary_cfg.custom_prompt.trim().is_empty() {
         prompt.push_str(&format!(
-            "Additional user instructions: {}\n\n",
+            "\nAdditional focus: {}\n",
             summary_cfg.custom_prompt.trim()
         ));
     }
 
-    prompt.push_str("Transcript:\n");
+    prompt.push_str(&format!("\nMeeting: {}\nTranscript:\n", meeting.title));
     if meeting.segments.is_empty() {
         prompt.push_str("(No transcript segments recorded.)\n");
     } else {
@@ -295,15 +310,6 @@ pub fn build_summary_prompt(
             prompt.push_str(&format!("[{}] {}: {}\n", seg.timestamp, speaker, seg.text));
         }
     }
-
-    let first_sec = template
-        .sections
-        .first()
-        .map(|s| s.title.as_str())
-        .unwrap_or("Summary");
-    prompt.push_str(&format!(
-        "\nWrite the Markdown summary now, starting with `## {first_sec}`."
-    ));
     prompt
 }
 
@@ -515,39 +521,68 @@ fn find_reference_timestamp(text: &str, segments: &[TranscriptSegment]) -> Strin
         .unwrap_or_else(|| "00:00".to_string())
 }
 
-/// Parses a raw model reply into the selected template's exact Markdown structure
-/// (headings, bullet lists, and tables with real reference timestamps for action items).
+fn is_echoed_instruction_line(line: &str) -> bool {
+    let t = line.trim();
+    let lower = t.to_lowercase();
+    lower.starts_with("- instruction:")
+        || lower.starts_with("instruction:")
+        || lower.starts_with("- format:")
+        || lower.starts_with("format:")
+        || lower.starts_with("use these headings")
+        || lower.starts_with("write the meeting summary now")
+        || lower.starts_with("never output explanations")
+        || lower == "(one paragraph)"
+        || lower == "(a bullet list)"
+        || lower.starts_with("(a markdown table")
+        || lower.starts_with("and whose rows use a real timestamp")
+}
+
+fn contains_real_timestamp(text: &str) -> bool {
+    for token in text.split_whitespace() {
+        let clean =
+            token.trim_matches(|c: char| matches!(c, '[' | ']' | '(' | ')' | ',' | '.' | '|'));
+        let parts: Vec<&str> = clean.split(':').collect();
+        if (parts.len() == 2 || parts.len() == 3)
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Parses a raw model reply into the selected template's exact Markdown structure:
+/// - Only level-2 (`## `) headings start a new section (`###` stays inside the current section)
+/// - Any preamble before the first `## ` heading is discarded
+/// - Echoed instruction lines are stripped from section bodies
+/// - Action Items table rows always carry a real transcript timestamp in the last column
 pub fn parse_llm_summary_into_template(
     raw_output: &str,
     meeting: &Meeting,
     template: &SummaryTemplate,
 ) -> String {
-    // Split raw output into heading -> body blocks
     let mut parsed_sections: Vec<(String, String)> = Vec::new();
-    let mut current_heading = String::new();
+    let mut current_heading: Option<String> = None;
     let mut current_body = Vec::<String>::new();
 
     for line in raw_output.lines() {
         let trimmed = line.trim();
-        if let Some(h) = trimmed
-            .strip_prefix("### ")
-            .or_else(|| trimmed.strip_prefix("## "))
-            .or_else(|| trimmed.strip_prefix("# "))
-        {
-            if !current_heading.is_empty() || !current_body.is_empty() {
-                parsed_sections.push((
-                    current_heading.clone(),
-                    current_body.join("\n").trim().to_string(),
-                ));
+        // Only level-2 (`## `) starts a section; `###` stays inside the current section body.
+        if let Some(h) = trimmed.strip_prefix("## ") {
+            if let Some(prev_h) = current_heading.take() {
+                parsed_sections.push((prev_h, current_body.join("\n").trim().to_string()));
                 current_body.clear();
             }
-            current_heading = h.trim().trim_end_matches(':').to_string();
-        } else {
+            current_heading = Some(h.trim().trim_end_matches(':').to_string());
+        } else if current_heading.is_some() && !is_echoed_instruction_line(line) {
             current_body.push(line.to_string());
         }
+        // Anything before the first `## ` heading is preamble and intentionally discarded.
     }
-    if !current_heading.is_empty() || !current_body.is_empty() {
-        parsed_sections.push((current_heading, current_body.join("\n").trim().to_string()));
+    if let Some(prev_h) = current_heading {
+        parsed_sections.push((prev_h, current_body.join("\n").trim().to_string()));
     }
 
     let find_body_for = |title: &str| -> Option<String> {
@@ -605,7 +640,7 @@ pub fn parse_llm_summary_into_template(
                         if t.is_empty() {
                             continue;
                         }
-                        if t.starts_with("- ") || t.starts_with("* ") {
+                        if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("### ") {
                             md.push_str(&format!("{t}\n"));
                         } else {
                             md.push_str(&format!("- {t}\n"));
@@ -631,9 +666,16 @@ pub fn parse_llm_summary_into_template(
                         md.push_str(&format!("- {sp}\n"));
                     }
                     md.push('\n');
-                } else if !used_fallback_raw && !raw_output.trim().is_empty() {
+                } else if !used_fallback_raw
+                    && parsed_sections.is_empty()
+                    && !raw_output.trim().is_empty()
+                {
                     used_fallback_raw = true;
-                    for line in raw_output.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    for line in raw_output
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && !is_echoed_instruction_line(l))
+                    {
                         let clean = line
                             .trim_start_matches("# ")
                             .trim_start_matches("## ")
@@ -687,14 +729,8 @@ pub fn parse_llm_summary_into_template(
                             if is_action_table {
                                 let ts = find_reference_timestamp(line, &meeting.segments);
                                 if let Some(last) = cells.last_mut() {
-                                    if last.is_empty()
-                                        || last == "—"
-                                        || last.eq_ignore_ascii_case("tbd")
-                                        || last.eq_ignore_ascii_case("none")
-                                    {
+                                    if !contains_real_timestamp(last) {
                                         *last = ts;
-                                    } else if !last.contains(':') {
-                                        *last = format!("{last} ({ts})");
                                     }
                                 }
                             }

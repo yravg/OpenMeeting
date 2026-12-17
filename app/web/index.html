@@ -464,7 +464,7 @@
 const SPEAKER_COLORS = ['#171717', '#2563eb', '#059669', '#d97706', '#db2777', '#7c3aed'];
 const SUMMARY_LANGUAGES = ['Auto', 'English', 'Indonesian', 'Mandarin', 'Japanese', 'Spanish', 'French', 'German'];
 const SUMMARY_PROVIDERS = {
-  'Built-in AI (Local LLM)': ['Qwen2.5-0.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-3B-Instruct-Q4_K_M.gguf'],
+  'Built-in AI (Local LLM)': ['Qwen2.5-1.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf', 'Qwen2.5-3B-Instruct-Q4_K_M.gguf'],
   'Ollama': ['qwen2.5:7b', 'llama3.2:latest', 'gemma3:4b', 'phi4:latest'],
   'OpenAI': ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
   'Anthropic': ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'],
@@ -874,8 +874,10 @@ function renderMeetingWorkspace() {
         <button class="btn btn-outline btn-sm" id="btn-toggle-custom-prompt" onclick="ui.showCustomPrompt=!ui.showCustomPrompt;renderMain()">Custom Prompt</button>
         <button class="btn btn-outline btn-sm" onclick="ui.editSummaryRaw=!ui.editSummaryRaw;renderMain()">${ui.editSummaryRaw ? 'Preview' : 'Edit MD'}</button>
         <button class="btn btn-outline btn-sm" id="btn-export-md" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'md'})">Export MD</button>
-        <button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'json'})">JSON</button>
-        <button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'txt'})">TXT</button>
+        <button class="btn btn-outline btn-sm" id="btn-export-pdf" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'pdf'})">PDF</button>
+        <button class="btn btn-outline btn-sm" id="btn-export-docx" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'docx'})">DOCX</button>
+        <button class="btn btn-outline btn-sm" id="btn-export-json" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'json'})">JSON</button>
+        <button class="btn btn-outline btn-sm" id="btn-export-txt" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'txt'})">TXT</button>
       </div>
     </div>
     <div style="padding:8px 20px;border-bottom:1px solid var(--border-soft);background:var(--bg-subtle);display:${ui.showCustomPrompt || !isSimple ? 'flex' : 'none'};gap:8px;align-items:center;">
@@ -1064,18 +1066,42 @@ function renderSettingsView() {
         </div>
       </div>
 
+      <div class="card" id="meeting-detection-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div class="card-title" style="margin:0;">Automatic Meeting Detection (NSWorkspace)</div>
+          <button class="btn btn-outline btn-sm" id="btn-poll-detection" onclick="callIpc('poll_meeting_detection',{})">Poll Now</button>
+        </div>
+        ${(() => {
+          const det = ui.snapshot.detection || { enabled: false, running: false, detected_apps: [], last_checked_at: null, auto_started_count: 0, status_message: 'Not initialized' };
+          return `
+            <div style="font-size:12px;padding:8px 10px;border-radius:7px;margin-bottom:8px;background:${det.running ? 'var(--green-soft)' : 'var(--amber-soft)'};color:${det.running ? 'var(--green-text)' : 'var(--amber-text)'};">
+              <strong>${det.running ? 'Active' : 'Inactive'}:</strong> ${esc(det.status_message)}
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--fg-secondary);">
+              <span><strong>Detected Apps:</strong> ${det.detected_apps.length ? esc(det.detected_apps.join(', ')) : 'None'}</span>
+              <span><strong>Last Checked:</strong> ${esc(det.last_checked_at || 'Never')}</span>
+              <span><strong>Auto-started Recordings:</strong> ${det.auto_started_count}</span>
+            </div>
+          `;
+        })()}
+      </div>
+
       <div class="card">
-        <div class="card-title">Default Audio Devices</div>
+        <div class="card-title">Default Audio Devices (cpal)</div>
         <div style="font-size:12px;color:var(--amber-text);background:var(--amber-soft);padding:8px 10px;border-radius:7px;margin-bottom:10px;">${esc(capture.status_message)}</div>
         <div class="form-grid">
-          <div class="field"><label>Microphone</label>
-            <select onchange="callIpc('update_recordings',{default_mic_device:this.value})">
-              ${capture.mic_devices.map(d => `<option ${d === r.default_mic_device ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+          <div class="field"><label>Microphone ${capture.active_mic_device ? `(Active: ${esc(capture.active_mic_device)})` : ''}</label>
+            <select id="sel-mic-device" onchange="callIpc('update_recordings',{default_mic_device:this.value})">
+              ${(capture.mic_device_details && capture.mic_device_details.length
+                ? capture.mic_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_mic_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 1}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
+                : '<option value="">No cpal input devices detected</option>')}
             </select>
           </div>
-          <div class="field"><label>System Audio</label>
-            <select onchange="callIpc('update_recordings',{default_system_device:this.value})">
-              ${capture.system_devices.map(d => `<option ${d === r.default_system_device ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+          <div class="field"><label>Output / System Devices (cpal)</label>
+            <select id="sel-system-device" onchange="callIpc('update_recordings',{default_system_device:this.value})">
+              ${(capture.output_device_details && capture.output_device_details.length
+                ? capture.output_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_system_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 2}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
+                : '<option value="">No cpal output devices detected</option>')}
             </select>
           </div>
         </div>

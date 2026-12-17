@@ -1,4 +1,6 @@
-use crate::audio::{list_input_devices, probe_audio_metadata, transcribe_audio_file};
+use crate::audio::{
+    enumerate_input_devices, enumerate_output_devices, probe_audio_metadata, transcribe_audio_file,
+};
 use crate::models::*;
 use crate::whisper::{transcribe_with_local_whisper, verify_ggml_model};
 use chrono::Local;
@@ -650,6 +652,8 @@ pub fn export_meeting_to_dir(
     let ext = match format {
         "json" => "json",
         "txt" => "txt",
+        "pdf" => "pdf",
+        "docx" => "docx",
         _ => "md",
     };
     let path = export_dir.join(format!("{safe_title}_{}.{ext}", meeting.id));
@@ -659,27 +663,88 @@ pub fn export_meeting_to_dir(
         .map(format_duration)
         .unwrap_or_else(|| "Unknown".into());
 
+    let plain_text_body = || {
+        let mut s = format!(
+            "{}\nDate: {} | Duration: {} | Engine: {} ({})\n",
+            meeting.title, meeting.created_at, dur, meeting.engine_used, meeting.model_used
+        );
+        if let Some(sum) = &meeting.summary {
+            s.push_str(&format!(
+                "\n--- SUMMARY ({} • {}) ---\n{}\n",
+                sum.template_name, sum.model, sum.markdown
+            ));
+        }
+        s.push_str("\n--- TRANSCRIPT ---\n");
+        for seg in &meeting.segments {
+            s.push_str(&format!(
+                "[{}] {}: {}\n",
+                seg.timestamp,
+                crate::llm::normalize_speaker_name(&seg.speaker_name),
+                seg.text
+            ));
+        }
+        s
+    };
+
+    if ext == "pdf" {
+        let tmp_txt = export_dir.join(format!(".{safe_title}_{}_pdf_src.txt", meeting.id));
+        fs::write(&tmp_txt, plain_text_body().as_bytes())
+            .map_err(|e| format!("Cannot write temp text for PDF: {e}"))?;
+        let out = Command::new("/usr/sbin/cupsfilter")
+            .arg(&tmp_txt)
+            .output()
+            .map_err(|e| {
+                let _ = fs::remove_file(&tmp_txt);
+                format!("Failed to invoke /usr/sbin/cupsfilter: {e}")
+            })?;
+        let _ = fs::remove_file(&tmp_txt);
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "PDF export via cupsfilter failed (exit {:?}): {}",
+                out.status.code(),
+                err.trim()
+            ));
+        }
+        if !out.stdout.starts_with(b"%PDF") {
+            return Err("cupsfilter output did not begin with %PDF header".into());
+        }
+        atomic_write_bytes(&path, &out.stdout)?;
+        return Ok(path);
+    }
+
+    if ext == "docx" {
+        let tmp_txt = export_dir.join(format!(".{safe_title}_{}_docx_src.txt", meeting.id));
+        fs::write(&tmp_txt, plain_text_body().as_bytes())
+            .map_err(|e| format!("Cannot write temp text for DOCX: {e}"))?;
+        let out = Command::new("/usr/bin/textutil")
+            .args(["-convert", "docx", "-output"])
+            .arg(&path)
+            .arg(&tmp_txt)
+            .output()
+            .map_err(|e| {
+                let _ = fs::remove_file(&tmp_txt);
+                format!("Failed to invoke /usr/bin/textutil: {e}")
+            })?;
+        let _ = fs::remove_file(&tmp_txt);
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "DOCX export via textutil failed (exit {:?}): {}",
+                out.status.code(),
+                err.trim()
+            ));
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("DOCX output unreadable: {e}"))?;
+        if !bytes.starts_with(b"PK") {
+            return Err("textutil output did not begin with PK (DOCX/ZIP) header".into());
+        }
+        return Ok(path);
+    }
+
     let content = match ext {
         "json" => serde_json::to_string_pretty(meeting).map_err(|e| e.to_string())?,
-        "txt" => {
-            let mut s = format!(
-                "{}\nDate: {} | Duration: {} | Engine: {} ({})\n\n--- TRANSCRIPT ---\n",
-                meeting.title, meeting.created_at, dur, meeting.engine_used, meeting.model_used
-            );
-            for seg in &meeting.segments {
-                s.push_str(&format!(
-                    "[{}] {}: {}\n",
-                    seg.timestamp, seg.speaker_name, seg.text
-                ));
-            }
-            if let Some(sum) = &meeting.summary {
-                s.push_str(&format!(
-                    "\n--- SUMMARY ({}) ---\n{}\n",
-                    sum.template_name, sum.markdown
-                ));
-            }
-            s
-        }
+        "txt" => plain_text_body(),
         _ => {
             let mut s = format!(
                 "# {}\n\n- **Date:** {}\n- **Duration:** {}\n- **Transcription:** {} (`{}`)\n- **Diarization:** {}\n\n",
@@ -811,17 +876,32 @@ pub fn check_model_readiness(whisper_models_dir: &Path) -> Vec<ModelReadiness> {
     ]
 }
 
-pub fn probe_capture_capability() -> CaptureCapability {
-    let mic_devices = list_input_devices();
+pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCapability {
+    let mic_device_details = enumerate_input_devices();
+    let output_device_details = enumerate_output_devices();
+    let mic_devices: Vec<String> = mic_device_details.iter().map(|d| d.name.clone()).collect();
+    let system_devices: Vec<String> = output_device_details
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
     let has_mic = !mic_devices.is_empty();
+    let active_desc = active_mic_device
+        .as_deref()
+        .map(|d| format!(" Active capture device: {d}."))
+        .unwrap_or_default();
     CaptureCapability {
         live_audio_supported: has_mic,
         mic_devices,
-        system_devices: vec!["System Audio (Requires ScreenCaptureKit — not linked)".into()],
+        system_devices,
+        mic_device_details,
+        output_device_details,
+        active_mic_device,
         status_message: if has_mic {
-            "Native cpal microphone capture (16 kHz mono WAV) and macOS Speech transcription are ready. System audio loopback and ONNX diarization remain unlinked.".into()
+            format!(
+                "Native cpal microphone capture (16 kHz mono WAV) and Local Whisper transcription are ready.{active_desc} System audio loopback (ScreenCaptureKit) and ONNX diarization remain unlinked."
+            )
         } else {
-            "No microphone input device detected. Grant Microphone permission in System Settings > Privacy & Security > Microphone.".into()
+            "No cpal microphone input device detected on this host. Connect an audio input or grant Microphone permission in System Settings > Privacy & Security > Microphone.".into()
         },
     }
 }

@@ -5,6 +5,9 @@ use crate::llm::{
     check_llama_readiness, discover_ollama_models, download_gguf_model, generate_hosted_summary,
     generate_local_llm_summary,
 };
+use crate::macos_native::{
+    clamped_detection_timings, classify_running_bundle_ids, poll_running_bundle_ids,
+};
 use crate::models::*;
 use crate::whisper::{check_whisper_readiness, download_ggml_model, transcribe_with_local_whisper};
 use chrono::Local;
@@ -16,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IpcRequest {
@@ -36,6 +40,7 @@ pub struct AppSnapshot {
     pub llama: LlamaReadiness,
     pub ollama: OllamaStatus,
     pub capture: CaptureCapability,
+    pub detection: MeetingDetectionState,
     pub active_job: Option<ActiveJobState>,
     pub audio_server_port: u16,
     pub is_recording: bool,
@@ -73,6 +78,11 @@ pub struct AppController {
     pub last_import_path: Option<String>,
     pub ollama_status: OllamaStatus,
     pub summary_cancel_flag: Arc<AtomicBool>,
+    pub detection_state: MeetingDetectionState,
+    pub detected_since: Option<Instant>,
+    pub absent_since: Option<Instant>,
+    pub last_detection_poll: Option<Instant>,
+    pub recording_was_auto_started: bool,
 }
 
 impl AppController {
@@ -91,6 +101,7 @@ impl AppController {
             }
         }
         let ollama_endpoint = data.summary.ollama_endpoint.clone();
+        let detection_enabled = data.pro.meeting_detection_enabled;
         let mut ctrl = Self {
             data_dir,
             data,
@@ -110,7 +121,22 @@ impl AppController {
                 message: "Click Refresh Ollama Models to probe /api/tags.".into(),
             },
             summary_cancel_flag: Arc::new(AtomicBool::new(false)),
+            detection_state: MeetingDetectionState {
+                enabled: detection_enabled,
+                running: false,
+                detected_apps: Vec::new(),
+                last_checked_at: None,
+                auto_started_count: 0,
+                pending_start_seconds: None,
+                pending_end_seconds: None,
+                status_message: "Ready to poll NSWorkspace runningApplications.".into(),
+            },
+            detected_since: None,
+            absent_since: None,
+            last_detection_poll: None,
+            recording_was_auto_started: false,
         };
+        ctrl.poll_meeting_detection_tick(true);
         if ctrl.data.gateway.enabled {
             ctrl.sync_gateway_server();
         }
@@ -204,6 +230,10 @@ impl AppController {
             &data_clone.summary.model,
         );
         let models = check_model_readiness(Path::new(&data_clone.transcription.whisper_models_dir));
+        let active_mic = self
+            .live_recorder
+            .as_ref()
+            .map(|r| r.active_device_name.clone());
         AppSnapshot {
             shows_pro_sidebar_nav: data_clone.ui_mode.shows_pro_sidebar_nav(),
             storage: compute_storage_info(&data_clone.general.recordings_location),
@@ -213,7 +243,8 @@ impl AppController {
             whisper,
             llama,
             ollama: self.ollama_status.clone(),
-            capture: probe_capture_capability(),
+            capture: probe_capture_capability(active_mic),
+            detection: self.detection_state.clone(),
             active_job: self.active_job.clone(),
             audio_server_port: self.audio_server.as_ref().map(|s| s.port).unwrap_or(0),
             is_recording: is_rec,
@@ -260,6 +291,198 @@ impl AppController {
             error: Some(safe_err),
             result: None,
             snapshot: self.snapshot(),
+        }
+    }
+
+    pub fn start_recording_internal(
+        &mut self,
+        title_override: Option<String>,
+        auto_started: bool,
+    ) -> Result<(String, String), String> {
+        if self.live_recorder.is_some() {
+            return Err("Recording is already in progress".to_string());
+        }
+        let now = Local::now();
+        let mid = format!("mtg-rec-{}", now.format("%Y%m%d%H%M%S%3f"));
+        let wav_path =
+            PathBuf::from(&self.data.general.recordings_location).join(format!("{mid}.wav"));
+        let preferred = self.data.recordings.default_mic_device.clone();
+        let recorder = LiveMicRecorder::start(wav_path.clone(), Some(&preferred))?;
+        let active_device = recorder.active_device_name.clone();
+        let title =
+            title_override.unwrap_or_else(|| format!("Recording — {}", now.format("%b %d, %H:%M")));
+        let m = Meeting {
+            id: mid.clone(),
+            title,
+            created_at: now.format("%Y-%m-%d %H:%M").to_string(),
+            duration_seconds: Some(0.0),
+            status: MeetingStatus::Recording,
+            engine_used: format!(
+                "cpal ({active_device}) + {}",
+                self.data.transcription.provider
+            ),
+            model_used: self.data.transcription.model.clone(),
+            audio_path: Some(wav_path.to_string_lossy().to_string()),
+            audio_size_bytes: Some(0),
+            audio_sample_rate: Some(16000),
+            audio_channels: Some(1),
+            audio_bit_depth: Some(16),
+            audio_codec: Some("pcm_s16le".into()),
+            audio_modified_at: Some(now.format("%Y-%m-%d %H:%M").to_string()),
+            audio_url: None,
+            transcription_note: Some(format!(
+                "Recording live 16 kHz mono WAV from '{}'...",
+                active_device
+            )),
+            diarized: self.data.pro.diarization_enabled,
+            segments: Vec::new(),
+            summary: None,
+        };
+        self.data.meetings.insert(0, m);
+        self.data.selected_meeting_id = Some(mid.clone());
+        self.recording_meeting_id = Some(mid.clone());
+        self.live_recorder = Some(recorder);
+        self.recording_was_auto_started = auto_started;
+        if auto_started {
+            self.detection_state.auto_started_count += 1;
+        }
+        if self.data.recordings.recording_start_notification {
+            post_notification_if_enabled(
+                &self.data,
+                "recording_started",
+                "Meetily Pro",
+                &format!("Microphone recording started on {active_device} (16 kHz WAV)."),
+            );
+        }
+        let _ = self.persist();
+        Ok((mid, active_device))
+    }
+
+    pub fn poll_meeting_detection_tick(&mut self, force: bool) {
+        let (check_interval, start_delay, end_delay) =
+            clamped_detection_timings(&self.data.recordings);
+        self.detection_state.enabled = self.data.pro.meeting_detection_enabled;
+        if !self.data.pro.meeting_detection_enabled {
+            self.detection_state.running = false;
+            self.detection_state.detected_apps.clear();
+            self.detection_state.pending_start_seconds = None;
+            self.detection_state.pending_end_seconds = None;
+            self.detection_state.status_message =
+                "Automatic meeting detection is disabled in Settings > Pro.".into();
+            self.detected_since = None;
+            self.absent_since = None;
+            return;
+        }
+        if !force {
+            if let Some(last) = self.last_detection_poll {
+                if last.elapsed().as_secs() < check_interval as u64 {
+                    return;
+                }
+            }
+        }
+        self.last_detection_poll = Some(Instant::now());
+        self.detection_state.last_checked_at = Some(Local::now().format("%H:%M:%S").to_string());
+
+        match poll_running_bundle_ids() {
+            Ok(bundles) => {
+                let matches =
+                    classify_running_bundle_ids(&bundles, &self.data.recordings.ignored_apps);
+                let app_names: Vec<String> = matches
+                    .iter()
+                    .map(|m| format!("{} ({})", m.display_name, m.bundle_id))
+                    .collect();
+                self.detection_state.running = true;
+                self.detection_state.detected_apps = app_names.clone();
+
+                if !matches.is_empty() {
+                    self.absent_since = None;
+                    self.detection_state.pending_end_seconds = None;
+                    let since = *self.detected_since.get_or_insert_with(Instant::now);
+                    let elapsed = since.elapsed().as_secs() as u32;
+                    if self.live_recorder.is_none()
+                        && self.data.recordings.auto_record_start_enabled
+                    {
+                        if elapsed >= start_delay {
+                            let app_label = matches[0].display_name.clone();
+                            let title = format!(
+                                "{app_label} Meeting — {}",
+                                Local::now().format("%b %d, %H:%M")
+                            );
+                            match self.start_recording_internal(Some(title), true) {
+                                Ok((_, dev)) => {
+                                    self.detection_state.pending_start_seconds = None;
+                                    self.detection_state.status_message =
+                                        format!("Auto-started recording for {app_label} on {dev}.");
+                                }
+                                Err(e) => {
+                                    self.detection_state.status_message = format!(
+                                        "Detected {app_label}, but auto-record failed to open mic: {e}"
+                                    );
+                                }
+                            }
+                        } else {
+                            let rem = start_delay.saturating_sub(elapsed);
+                            self.detection_state.pending_start_seconds = Some(rem);
+                            self.detection_state.status_message = format!(
+                                "Detected {} — auto-record starts in {}s (delay {}s, interval {}s).",
+                                matches[0].display_name, rem, start_delay, check_interval
+                            );
+                        }
+                    } else {
+                        self.detection_state.pending_start_seconds = None;
+                        self.detection_state.status_message = format!(
+                            "Detected {} via NSWorkspace (check {}s, start delay {}s, end delay {}s).",
+                            app_names.join(", "),
+                            check_interval,
+                            start_delay,
+                            end_delay
+                        );
+                    }
+                } else {
+                    self.detected_since = None;
+                    self.detection_state.pending_start_seconds = None;
+                    if self.live_recorder.is_some()
+                        && self.recording_was_auto_started
+                        && self.data.recordings.auto_record_end_enabled
+                    {
+                        let since = *self.absent_since.get_or_insert_with(Instant::now);
+                        let elapsed = since.elapsed().as_secs() as u32;
+                        if elapsed >= end_delay {
+                            let _ = self.handle_request(IpcRequest {
+                                id: 0,
+                                cmd: "stop_recording".into(),
+                                payload: serde_json::json!({}),
+                            });
+                            self.absent_since = None;
+                            self.detection_state.pending_end_seconds = None;
+                            self.detection_state.status_message =
+                                "Meeting app closed — auto-stopped recording.".into();
+                        } else {
+                            let rem = end_delay.saturating_sub(elapsed);
+                            self.detection_state.pending_end_seconds = Some(rem);
+                            self.detection_state.status_message = format!(
+                                "No meeting app detected — auto-stop in {}s (end delay {}s).",
+                                rem, end_delay
+                            );
+                        }
+                    } else {
+                        self.absent_since = None;
+                        self.detection_state.pending_end_seconds = None;
+                        self.detection_state.status_message = format!(
+                            "Monitoring NSWorkspace ({} running apps checked, 0 meeting apps; interval {}s, start {}s, end {}s).",
+                            bundles.len(),
+                            check_interval,
+                            start_delay,
+                            end_delay
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                self.detection_state.running = false;
+                self.detection_state.status_message =
+                    format!("Automatic meeting detection unavailable: {e}");
+            }
         }
     }
 
@@ -358,58 +581,24 @@ impl AppController {
                 )
             }
 
-            "start_recording" => {
-                if self.live_recorder.is_some() {
-                    return self.err_resp(id, "Recording is already in progress");
-                }
-                let now = Local::now();
-                let mid = format!("mtg-rec-{}", now.format("%Y%m%d%H%M%S%3f"));
-                let wav_path = PathBuf::from(&self.data.general.recordings_location)
-                    .join(format!("{mid}.wav"));
-                match LiveMicRecorder::start(wav_path.clone()) {
-                    Ok(recorder) => {
-                        let m = Meeting {
-                            id: mid.clone(),
-                            title: format!("Recording — {}", now.format("%b %d, %H:%M")),
-                            created_at: now.format("%Y-%m-%d %H:%M").to_string(),
-                            duration_seconds: Some(0.0),
-                            status: MeetingStatus::Recording,
-                            engine_used: "cpal 16 kHz WAV + macOS Speech".into(),
-                            model_used: self.data.transcription.model.clone(),
-                            audio_path: Some(wav_path.to_string_lossy().to_string()),
-                            audio_size_bytes: Some(0),
-                            audio_sample_rate: Some(16000),
-                            audio_channels: Some(1),
-                            audio_bit_depth: Some(16),
-                            audio_codec: Some("pcm_s16le".into()),
-                            audio_modified_at: Some(now.format("%Y-%m-%d %H:%M").to_string()),
-                            audio_url: None,
-                            transcription_note: Some(
-                                "Recording live 16 kHz mono WAV from microphone...".into(),
-                            ),
-                            diarized: self.data.pro.diarization_enabled,
-                            segments: Vec::new(),
-                            summary: None,
-                        };
-                        self.data.meetings.insert(0, m);
-                        self.data.selected_meeting_id = Some(mid.clone());
-                        self.recording_meeting_id = Some(mid.clone());
-                        self.live_recorder = Some(recorder);
-                        post_notification_if_enabled(
-                            &self.data,
-                            "recording_started",
-                            "Meetily Pro",
-                            "Microphone recording started (16 kHz WAV).",
-                        );
-                        let _ = self.persist();
-                        self.ok_resp(
-                            id,
-                            Some("Microphone recording started (16 kHz mono WAV)".into()),
-                            Some(serde_json::json!({ "meeting_id": mid })),
-                        )
-                    }
-                    Err(e) => self.err_resp(id, e),
-                }
+            "start_recording" => match self.start_recording_internal(None, false) {
+                Ok((mid, active_device)) => self.ok_resp(
+                    id,
+                    Some(format!(
+                        "Microphone recording started on '{active_device}' (16 kHz mono WAV)"
+                    )),
+                    Some(serde_json::json!({
+                        "meeting_id": mid,
+                        "device": active_device
+                    })),
+                ),
+                Err(e) => self.err_resp(id, e),
+            },
+
+            "poll_meeting_detection" => {
+                self.poll_meeting_detection_tick(true);
+                let msg = self.detection_state.status_message.clone();
+                self.ok_resp(id, Some(msg), None)
             }
 
             "stop_recording" => {
@@ -761,11 +950,23 @@ impl AppController {
                     return self.err_resp(id, "Meeting not found");
                 };
                 match export_meeting_to_dir(&m, format, &export_dir) {
-                    Ok(path) => self.ok_resp(
-                        id,
-                        Some(format!("Exported to {}", path.display())),
-                        Some(serde_json::json!({ "path": path.to_string_lossy() })),
-                    ),
+                    Ok(path) => {
+                        let size_bytes = fs::metadata(&path).map(|md| md.len()).unwrap_or(0);
+                        self.ok_resp(
+                            id,
+                            Some(format!(
+                                "Exported {} ({} bytes) to {}",
+                                format.to_uppercase(),
+                                size_bytes,
+                                path.display()
+                            )),
+                            Some(serde_json::json!({
+                                "path": path.to_string_lossy(),
+                                "format": format,
+                                "size_bytes": size_bytes
+                            })),
+                        )
+                    }
                     Err(e) => self.err_resp(id, e),
                 }
             }

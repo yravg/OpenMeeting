@@ -259,9 +259,11 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
       assert.notEqual(llmRec.markdown, detRec.markdown);
     }
 
-    // 7.5 Feature parity UI check: verify restored player, VU meters, confidence, Apply to all, custom prompt, collapsible sidebar
+    // 7.5 Feature parity UI check: verify restored player, VU meters, confidence, Apply to all, custom prompt, collapsible sidebar, PDF/DOCX exports
     await sandbox.selectMeeting(mid);
     const fullMeetingHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(fullMeetingHtml.includes('id="btn-export-pdf"'), 'Export menu must offer PDF');
+    assert.ok(fullMeetingHtml.includes('id="btn-export-docx"'), 'Export menu must offer DOCX');
     if (sumDet.snapshot.llama?.status === 'ready') {
       assert.ok(fullMeetingHtml.includes('id="summary-source-badge"'), 'Meeting header must show summary source badge');
       assert.ok(fullMeetingHtml.includes('Local LLM'), 'Meeting header badge must label Local LLM');
@@ -295,11 +297,35 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(mdStandup.includes('## Yesterday'));
     assert.ok(mdStandup.includes('## Blockers'));
 
-    // 8. Real export file creation
+    // 8. Real export file creation (MD, PDF, DOCX)
     const exp = await sandbox.callIpc('export_meeting', { meeting_id: mid, format: 'md' });
     assert.equal(exp.ok, true);
     assert.ok(fs.existsSync(exp.result.path), 'Exported MD file must exist on disk');
+    assert.ok(exp.result.size_bytes > 0, 'Exported MD must report non-zero byte size');
     const expText = fs.readFileSync(exp.result.path, 'utf8');
+
+    const expPdf = await sandbox.callIpc('export_meeting', { meeting_id: mid, format: 'pdf' });
+    assert.equal(expPdf.ok, true, `PDF export failed: ${expPdf.error}`);
+    assert.ok(fs.existsSync(expPdf.result.path), 'Exported PDF file must exist on disk');
+    assert.ok(expPdf.result.size_bytes > 100, 'Exported PDF must report real byte size');
+    assert.equal(fs.readFileSync(expPdf.result.path).subarray(0, 4).toString(), '%PDF');
+
+    const expDocx = await sandbox.callIpc('export_meeting', { meeting_id: mid, format: 'docx' });
+    assert.equal(expDocx.ok, true, `DOCX export failed: ${expDocx.error}`);
+    assert.ok(fs.existsSync(expDocx.result.path), 'Exported DOCX file must exist on disk');
+    assert.ok(expDocx.result.size_bytes > 100, 'Exported DOCX must report real byte size');
+    assert.equal(fs.readFileSync(expDocx.result.path).subarray(0, 2).toString(), 'PK');
+
+    // 8.5 Real meeting detection panel and cpal device selector in Settings > Recordings
+    sandbox.openSettingsTab('recordings');
+    const recHtml = document.getElementById('main-content').innerHTML;
+    assert.ok(recHtml.includes('id="meeting-detection-panel"'), 'Recordings settings must show real meeting detection panel');
+    assert.ok(recHtml.includes('id="btn-poll-detection"'), 'Detection panel must offer Poll Now');
+    assert.ok(recHtml.includes('id="sel-mic-device"'), 'Recordings settings must show cpal mic device selector');
+    assert.ok(!recHtml.includes('System Default Microphone'), 'Old placeholder mic name must not appear');
+    const pollResp = await sandbox.callIpc('poll_meeting_detection', {});
+    assert.equal(pollResp.ok, true);
+    assert.ok(pollResp.snapshot.detection.last_checked_at, 'NSWorkspace detection must record last_checked_at');
     assert.ok(expText.includes('DOM E2E Meeting Renamed'));
 
     // 9. Real audio import: prefer installed real speech fixture sp_LDC93S1.wav for true Whisper transcript!
@@ -333,6 +359,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
       const joined = impMeeting.segments.map(s => s.text).join(' ').toLowerCase();
       assert.ok(joined.includes('greasy wash water'), `Expected real Whisper sentence, got: ${joined}`);
     }
+    await sandbox.selectMeeting(imp.result.meeting_id);
     assert.ok(document.getElementById('main-content').innerHTML.includes('<audio id="real-audio-el"'), 'Real <audio> element must render for imported meeting');
 
     const impCancel = await sandbox.callIpc('import_audio_file', { path: sampleFile, simulate_cancel: true });
