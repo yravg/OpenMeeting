@@ -750,7 +750,15 @@ pub fn parse_llm_summary_into_template(
                 .iter()
                 .any(|start| lower.starts_with(start))
                 {
-                    md.push_str(&format!("- {sentence}\n"));
+                    // Preserve a model's concise imperative only when it matches
+                    // the full agreed action, including any qualifications.
+                    let concise = lower.strip_prefix("we agreed to ")
+                        .or_else(|| lower.strip_prefix("we decided to "));
+                    let decision = body.as_deref().into_iter().flat_map(str::lines)
+                        .map(|line| line.trim().trim_start_matches(['-', '*']).trim())
+                        .find(|line| concise.is_some_and(|text| line.eq_ignore_ascii_case(text)))
+                        .unwrap_or(sentence);
+                    md.push_str(&format!("- {decision}\n"));
                     found = true;
                 }
             }

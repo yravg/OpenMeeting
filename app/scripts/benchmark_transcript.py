@@ -57,7 +57,10 @@ def run(binary, root):
     markdown = summary["markdown"]
     for decision, owner, task, due, timestamp in expected:
         rows = [line for line in markdown.splitlines() if line.startswith("| " + owner + " |")]
-        if decision not in markdown or len(rows) != 1 or not all(s in rows[0] for s in (task, due, timestamp)):
+        imperative = decision.removeprefix("We decided to ").removeprefix("We agreed to ")
+        supported = any(line.lower() in ("- " + decision.lower(), "- " + imperative.lower())
+                        for line in markdown.splitlines())
+        if not supported or len(rows) != 1 or not all(s in rows[0] for s in (task, due, timestamp)):
             raise RuntimeError(f"Check {owner} at {timestamp}: {rows}")
         print(timestamp, owner, due, "passed")
 
