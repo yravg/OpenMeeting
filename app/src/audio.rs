@@ -669,6 +669,7 @@ pub struct LiveMicRecorder {
     pub level_bits: Arc<AtomicU32>,
     pub sample_count: Arc<AtomicU32>,
     pub paused: Arc<AtomicBool>,
+    pub has_signal: Arc<AtomicBool>,
     pub active: Arc<AtomicBool>,
 }
 
@@ -738,6 +739,8 @@ impl LiveMicRecorder {
         let cnt_clone = sample_count.clone();
         let paused = Arc::new(AtomicBool::new(false));
         let pause_flag = paused.clone();
+        let has_signal = Arc::new(AtomicBool::new(false));
+        let signal = has_signal.clone();
         let act_clone = active.clone();
 
         let err_fn = |err| {
@@ -752,6 +755,9 @@ impl LiveMicRecorder {
             if !resampled.is_empty() {
                 let sum_sq: f32 = resampled.iter().map(|&x| x * x).sum();
                 let rms = (sum_sq / resampled.len() as f32).sqrt().min(1.0);
+                if rms > 0.003 {
+                    signal.store(true, Ordering::Relaxed);
+                }
                 lvl_clone.store(rms.to_bits(), Ordering::Relaxed);
                 if let Ok(mut guard) = w_clone.lock() {
                     if let Some(ref mut w) = *guard {
@@ -837,6 +843,7 @@ impl LiveMicRecorder {
             sample_count,
             active,
             paused,
+            has_signal,
         })
     }
 

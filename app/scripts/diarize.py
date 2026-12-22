@@ -155,11 +155,36 @@ def cluster_embeddings(
     return assignments, centroids
 
 
+def group_speakers(embeddings, count):
+    """Deterministic spherical k-means with farthest-first seeding."""
+    if count < 1 or count > len(embeddings):
+        fail("speaker_count", "Choose up to one speaker per speech segment.")
+    matrix = np.stack(embeddings)
+    centers = [matrix[0]]
+    while len(centers) < count:
+        similarity = (matrix @ np.stack(centers).T).max(axis=1)
+        centers.append(matrix[similarity.argmin()])
+    previous = None
+    for _ in range(32):
+        ids = (matrix @ np.stack(centers).T).argmax(axis=1)
+        if np.array_equal(ids, previous):
+            break
+        previous = ids
+        for index in range(count):
+            group = matrix[ids == index]
+            if len(group):
+                centers[index] = l2_norm(group.mean(axis=0))
+    if len(set(ids.tolist())) != count:
+        fail("speaker_count", "Not enough distinct voices. Try fewer speakers.")
+    return ids.tolist(), centers
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WeSpeaker ONNX speaker diarizer")
     parser.add_argument("--audio", required=True, help="16 kHz mono PCM WAV path")
     parser.add_argument("--model", required=True, help="WeSpeaker ONNX model path")
     parser.add_argument("--segments", required=True, help="JSON file of segments [{start, end, text}]")
+    parser.add_argument("--speakers", type=int, default=0)
     parser.add_argument("--threshold", type=float, default=0.75, help="Cosine similarity threshold")
     args = parser.parse_args()
 
@@ -201,7 +226,8 @@ def main() -> None:
         emb = l2_norm(out[0].astype(np.float32))
         embeddings.append(emb)
 
-    assignments, centroids = cluster_embeddings(embeddings, args.threshold)
+    assignments, centroids = (group_speakers(embeddings, args.speakers) if args.speakers
+                              else cluster_embeddings(embeddings, args.threshold))
 
     results = []
     for idx, (cid, emb) in enumerate(zip(assignments, embeddings)):

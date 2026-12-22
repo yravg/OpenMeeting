@@ -50,8 +50,11 @@ pub struct AppSnapshot {
     pub is_recording: bool,
     pub recording_meeting_id: Option<String>,
     pub live_preview: crate::live::Preview,
+    pub live_names: [String; 2],
     pub paused: bool,
     pub includes_teams: bool,
+    pub mic_signal: bool,
+    pub teams_interrupted: bool,
     pub recording_elapsed_seconds: f64,
     pub mic_level: f32,
     pub gateway_running: bool,
@@ -80,7 +83,9 @@ pub struct AppController {
     pub active_job: Option<ActiveJobState>,
     pub audio_server: Option<LoopbackAudioServer>,
     preview: Option<crate::live::Live>,
+    live_names: [String; 2],
     teams_capture: Option<crate::teams::TeamsCapture>,
+    teams_interrupted: bool,
     pub live_recorder: Option<LiveMicRecorder>,
     pub recording_meeting_id: Option<String>,
     pub gateway_handle: Option<GatewayHandle>,
@@ -92,6 +97,10 @@ pub struct AppController {
     pub summary_cancel_flag: Arc<AtomicBool>,
     pub detection_state: MeetingDetectionState,
     auto_start_blocked: bool,
+    show_meeting_alerts: bool,
+    meeting_alert: Option<std::process::Child>,
+    alert_bundle: String,
+    pub alert_error: Option<String>,
     pub detected_since: Option<Instant>,
     pub absent_since: Option<Instant>,
     pub last_detection_poll: Option<Instant>,
@@ -132,7 +141,9 @@ impl AppController {
             active_job: None,
             audio_server,
             preview: None,
+            live_names: ["You".into(), "Guest".into()],
             teams_capture: None,
+            teams_interrupted: false,
             live_recorder: None,
             recording_meeting_id: None,
             gateway_handle: None,
@@ -158,6 +169,10 @@ impl AppController {
                 status_message: "Ready to poll NSWorkspace runningApplications.".into(),
             },
             auto_start_blocked: false,
+            show_meeting_alerts: false,
+            meeting_alert: None,
+            alert_bundle: String::new(),
+            alert_error: None,
             detected_since: None,
             absent_since: None,
             last_detection_poll: None,
@@ -279,6 +294,7 @@ impl AppController {
             audio_server_port: self.audio_server.as_ref().map(|s| s.port).unwrap_or(0),
             is_recording: is_rec,
             recording_meeting_id: self.recording_meeting_id.clone(),
+            live_names: self.live_names.clone(),
             live_preview: self
                 .preview
                 .as_ref()
@@ -289,6 +305,11 @@ impl AppController {
                 .as_ref()
                 .is_some_and(|r| r.paused.load(Ordering::Relaxed)),
             includes_teams: self.teams_capture.is_some(),
+            mic_signal: self
+                .live_recorder
+                .as_ref()
+                .is_some_and(|r| r.has_signal.load(Ordering::Relaxed)),
+            teams_interrupted: self.teams_interrupted,
             recording_elapsed_seconds: elapsed,
             mic_level: level,
             gateway_running: self.gateway_handle.is_some(),
@@ -348,6 +369,9 @@ impl AppController {
         let wav_path =
             PathBuf::from(&self.data.general.recordings_location).join(format!("{mid}.wav"));
         let preferred = self.data.recordings.default_mic_device.clone();
+        if include_teams && preferred == "Microsoft Teams Audio" {
+            return Err("Choose a physical microphone or System Default Microphone. Microsoft Teams Audio is a virtual device.".into());
+        }
         let mut teams = if include_teams {
             Some(crate::teams::TeamsCapture::prepare(&wav_path)?)
         } else {
@@ -365,7 +389,9 @@ impl AppController {
             self.data_dir.clone(),
             self.data.transcription.clone(),
         ));
+        self.live_names = ["You".into(), "Guest".into()];
         self.teams_capture = teams;
+        self.teams_interrupted = false;
         let title =
             title_override.unwrap_or_else(|| format!("New Meeting · {}", now.format("%-I:%M %p")));
         let m = Meeting {
@@ -398,6 +424,7 @@ impl AppController {
         self.data.meetings.insert(0, m);
         self.data.selected_meeting_id = Some(mid.clone());
         self.recording_meeting_id = Some(mid.clone());
+        self.close_alert();
         self.live_recorder = Some(recorder);
         self.recording_was_auto_started = auto_started;
         if auto_started {
@@ -415,7 +442,62 @@ impl AppController {
         Ok((mid, active_device))
     }
 
+    fn close_alert(&mut self) {
+        if let Some(mut child) = self.meeting_alert.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    // Called on each UI tick before checking the deadline so a dismissal wins.
+    pub fn handle_alert(&mut self) {
+        let Some(alert) = self.meeting_alert.as_mut() else {
+            return;
+        };
+        if self.live_recorder.is_some() || !self.data.pro.meeting_detection_enabled {
+            self.close_alert();
+            return;
+        }
+        let code = match alert.try_wait() {
+            Ok(None) => return,
+            Ok(Some(status)) => status.code(),
+            Err(_) => None,
+        };
+        self.close_alert();
+        let start =
+            code == Some(0) || (code == Some(11) && self.data.recordings.auto_record_start_enabled);
+        if !start {
+            self.suppress_auto_start();
+            return;
+        }
+        let Ok(ids) = poll_running_bundle_ids() else {
+            self.suppress_auto_start();
+            return;
+        };
+        let active = classify_running_bundle_ids(&ids, &self.data.recordings.ignored_apps);
+        if let Some(found) = active.first().filter(|m| self.alert_bundle == m.bundle_id) {
+            let title = format!(
+                "{} Meeting — {}",
+                found.display_name,
+                Local::now().format("%b %d, %H:%M")
+            );
+            let teams = found.bundle_id.starts_with("com.microsoft.teams");
+            self.detection_state.pending_start_seconds = None;
+            if let Err(e) = self.start_recording_internal(Some(title), true, teams) {
+                self.suppress_auto_start();
+                self.alert_error = Some(e);
+            }
+        }
+    }
+
+    pub fn enable_meeting_alerts(&mut self) {
+        self.show_meeting_alerts = cfg!(target_os = "macos")
+            && std::env::current_exe()
+                .is_ok_and(|exe| exe.with_file_name("meeting_alert").is_file());
+    }
+
     fn suppress_auto_start(&mut self) {
+        self.close_alert();
         self.auto_start_blocked = true;
         self.detected_since = None;
         self.detection_state.pending_start_seconds = None;
@@ -477,7 +559,45 @@ impl AppController {
                     self.detection_state.pending_end_seconds = None;
                     if self.auto_start_blocked && self.live_recorder.is_none() {
                         self.detection_state.status_message =
-                            "Recording stopped. Auto-start paused until meeting apps close.".into();
+                            "Recording stopped. Auto-start paused until the meeting ends.".into();
+                        return;
+                    }
+                    if self.show_meeting_alerts && self.live_recorder.is_none() {
+                        let found = &matches[0];
+                        if self.alert_bundle != found.bundle_id {
+                            self.close_alert();
+                            self.detected_since = None;
+                        }
+                        let delay = if self.data.recordings.auto_record_start_enabled {
+                            start_delay
+                        } else {
+                            0
+                        };
+                        if self.meeting_alert.is_none() {
+                            self.alert_bundle = found.bundle_id.clone();
+                            self.detected_since = Some(Instant::now());
+                            let child = std::env::current_exe().and_then(|exe| {
+                                Command::new(exe.with_file_name("meeting_alert"))
+                                    .arg(&found.display_name)
+                                    .arg(delay.to_string())
+                                    .spawn()
+                            });
+                            match child {
+                                Ok(child) => self.meeting_alert = Some(child),
+                                Err(e) => {
+                                    self.suppress_auto_start();
+                                    self.alert_error = Some(e.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                        let elapsed = self
+                            .detected_since
+                            .map_or(0, |t| t.elapsed().as_secs() as u32);
+                        self.detection_state.pending_start_seconds =
+                            (delay > 0).then(|| delay.saturating_sub(elapsed));
+                        self.detection_state.status_message =
+                            format!("{} is using the microphone", found.display_name);
                         return;
                     }
                     let since = *self.detected_since.get_or_insert_with(Instant::now);
@@ -491,7 +611,8 @@ impl AppController {
                                 "{app_label} Meeting — {}",
                                 Local::now().format("%b %d, %H:%M")
                             );
-                            match self.start_recording_internal(Some(title), true, false) {
+                            let teams = matches[0].bundle_id.starts_with("com.microsoft.teams");
+                            match self.start_recording_internal(Some(title), true, teams) {
                                 Ok((_, dev)) => {
                                     self.detection_state.pending_start_seconds = None;
                                     self.detection_state.status_message =
@@ -514,7 +635,7 @@ impl AppController {
                     } else {
                         self.detection_state.pending_start_seconds = None;
                         self.detection_state.status_message = format!(
-                            "Detected {} via NSWorkspace (check {}s, start delay {}s, end delay {}s).",
+                            "Detected {} (check {}s, start delay {}s, end delay {}s).",
                             app_names.join(", "),
                             check_interval,
                             start_delay,
@@ -522,6 +643,7 @@ impl AppController {
                         );
                     }
                 } else {
+                    self.close_alert();
                     self.auto_start_blocked = false;
                     self.detected_since = None;
                     self.detection_state.pending_start_seconds = None;
@@ -540,7 +662,7 @@ impl AppController {
                             self.absent_since = None;
                             self.detection_state.pending_end_seconds = None;
                             self.detection_state.status_message =
-                                "Meeting app closed — auto-stopped recording.".into();
+                                "The meeting ended. Recording stopped.".into();
                         } else {
                             let rem = end_delay.saturating_sub(elapsed);
                             self.detection_state.pending_end_seconds = Some(rem);
@@ -553,7 +675,7 @@ impl AppController {
                         self.absent_since = None;
                         self.detection_state.pending_end_seconds = None;
                         self.detection_state.status_message = format!(
-                            "Monitoring NSWorkspace ({} running apps checked, 0 meeting apps; interval {}s, start {}s, end {}s).",
+                            "Monitoring microphone use ({} active apps checked, 0 meeting apps; interval {}s, start {}s, end {}s).",
                             bundles.len(),
                             check_interval,
                             start_delay,
@@ -664,8 +786,15 @@ impl AppController {
     pub fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
         let id = req.id;
         let p = req.payload;
+        if let Some(track) = self.teams_capture.as_mut() {
+            self.teams_interrupted = track.interrupted();
+        }
         match req.cmd.as_str() {
             "bootstrap" => self.ok_resp(id, None, None),
+            "refresh_audio_devices" => {
+                refresh_audio_devices();
+                self.ok_resp(id, None, None)
+            }
 
             "set_ui_mode" => {
                 let mode_str = p.get("mode").and_then(Value::as_str).unwrap_or("simple");
@@ -786,14 +915,32 @@ impl AppController {
                 self.ok_resp(id, Some(msg), None)
             }
 
+            "rename_live_source" => {
+                let Some(index @ 0..=1) = p.get("index").and_then(Value::as_u64) else {
+                    return self.err_resp(id, "Unknown source");
+                };
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                if self.live_recorder.is_none()
+                    || name.is_empty()
+                    || name.chars().count() > 80
+                    || name.contains(['\n', '\r'])
+                {
+                    return self.err_resp(
+                        id,
+                        "Enter a speaker name of 1–80 characters while recording",
+                    );
+                }
+                self.live_names[index as usize] = name.into();
+                self.ok_resp(id, None, None)
+            }
             "pause_recording" => {
                 let Some(rec) = self.live_recorder.as_ref() else {
                     return self.err_resp(id, "No active recording");
                 };
                 let paused = p.get("paused").and_then(Value::as_bool).unwrap_or(true);
                 if let Some(track) = self.teams_capture.as_mut() {
-                    if let Err(e) = track.pause(paused) {
-                        return self.err_resp(id, e);
+                    if track.pause(paused).is_err() {
+                        self.teams_interrupted = true;
                     }
                 }
                 if let Some(m) = self
@@ -834,7 +981,14 @@ impl AppController {
                 let complete = teams.as_mut().is_some_and(|t| t.stop());
                 match result {
                     Ok((wav_path, mut dur, mut size)) => {
-                        let source = if let Some(track) = teams {
+                        let split = mixed.then(|| {
+                            crate::teams::decode_tracks(
+                                &wav_path,
+                                &self.data_dir,
+                                &self.data.transcription,
+                            )
+                        });
+                        let mut source = if let Some(track) = teams {
                             let note = track.finish(&wav_path, complete);
                             if let Ok(reader) = hound::WavReader::open(&wav_path) {
                                 dur = reader.duration() as f64 / 16000.0;
@@ -858,14 +1012,28 @@ impl AppController {
                             } else {
                                 self.data.pro.local_speaker_label.clone()
                             };
-                            let w_res = transcribe_with_local_whisper(
-                                &wav_path,
-                                &self.data_dir,
-                                &tcfg.whisper_binary_path,
-                                &tcfg.whisper_models_dir,
-                                &tcfg.model,
-                                &tcfg.language,
-                            );
+                            let mut remote = Vec::new();
+                            let w_res = match split {
+                                Some(Ok((report, channels))) => {
+                                    remote = channels;
+                                    Ok(report)
+                                }
+                                fallback => {
+                                    if let Some(Err(reason)) = fallback {
+                                        if reason != "No Teams signal" {
+                                            source.push_str(&format!(". Separate decoding failed ({reason}). Transcribing playback audio"));
+                                        }
+                                    }
+                                    transcribe_with_local_whisper(
+                                        &wav_path,
+                                        &self.data_dir,
+                                        &tcfg.whisper_binary_path,
+                                        &tcfg.whisper_models_dir,
+                                        &tcfg.model,
+                                        &tcfg.language,
+                                    )
+                                }
+                            };
                             if let Some(m) = self.data.meetings.iter_mut().find(|m| &m.id == m_id) {
                                 m.status = MeetingStatus::Completed;
                                 m.duration_seconds = Some(dur);
@@ -881,18 +1049,35 @@ impl AppController {
                                         };
                                         for (i, ch) in report.chunks.iter().enumerate() {
                                             m.segments.push(TranscriptSegment {
-                                                id: (m.segments.len() as u64) + (i as u64) + 1,
+                                                id: (m.segments.len() as u64) + 1,
                                                 timestamp: format_duration(ch.start_sec),
                                                 audio_start_time: ch.start_sec,
                                                 audio_end_time: ch.end_sec,
-                                                speaker_key: "SPEAKER_00".into(),
-                                                speaker_name: local_label.clone(),
+                                                speaker_key: if remote.get(i) == Some(&true) {
+                                                    "SPEAKER_01"
+                                                } else {
+                                                    "SPEAKER_00"
+                                                }
+                                                .into(),
+                                                speaker_name: match remote.get(i) {
+                                                    Some(true) => self.live_names[1].clone(),
+                                                    Some(false) => self.live_names[0].clone(),
+                                                    None if !mixed
+                                                        && self.live_names[0] != "You" =>
+                                                    {
+                                                        self.live_names[0].clone()
+                                                    }
+                                                    None => local_label.clone(),
+                                                },
                                                 text: apply_custom_words(&ch.text, &tcfg),
                                                 confidence: ch.confidence,
                                                 hand_edited_speaker: false,
                                             });
                                         }
-                                        if self.data.pro.diarization_enabled
+                                        if !remote.is_empty() {
+                                            m.diarized = false;
+                                            m.transcription_note = Some(base_clause);
+                                        } else if self.data.pro.diarization_enabled
                                             && !m.segments.is_empty()
                                         {
                                             match diarize_meeting_segments(
@@ -1119,6 +1304,79 @@ impl AppController {
                 self.err_resp(id, "Segment not found")
             }
 
+            "review_speakers" => {
+                let Some(m) = self
+                    .data
+                    .meetings
+                    .iter_mut()
+                    .find(|m| Some(m.id.as_str()) == p["meeting_id"].as_str())
+                else {
+                    return self.err_resp(id, "Meeting not found");
+                };
+                let mut edited = m.segments.clone();
+                if let Some(n) = p["count"].as_u64() {
+                    if !(1..=32).contains(&n) {
+                        return self.err_resp(id, "Choose 1 to 32 speakers");
+                    }
+                    let Some(wav) = m.audio_path.as_deref() else {
+                        return self.err_resp(id, "Saved audio required");
+                    };
+                    let mut cfg = self.data.pro.clone();
+                    cfg.auto_match_profiles = false;
+                    for s in &mut edited {
+                        s.hand_edited_speaker = false;
+                    }
+                    match crate::diarize::diarize_with_count(
+                        Path::new(wav),
+                        &mut edited,
+                        &mut vec![],
+                        &cfg,
+                        &self.data_dir,
+                        n as usize,
+                    ) {
+                        Ok(_) => {
+                            m.diarized = true;
+                        }
+                        Err(e) => return self.err_resp(id, e),
+                    }
+                } else if let Some(map) = p["names"].as_object() {
+                    for s in &mut edited {
+                        if let Some(name) = map
+                            .get(&s.speaker_name)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                        {
+                            if name.is_empty()
+                                || name.chars().count() > 80
+                                || name.contains(['\n', '\r'])
+                            {
+                                return self
+                                    .err_resp(id, "Enter a speaker name of 1–80 characters");
+                            }
+                            if name != s.speaker_name {
+                                if let Some(other) =
+                                    m.segments.iter().find(|row| row.speaker_name == name)
+                                {
+                                    s.speaker_key = other.speaker_key.clone();
+                                }
+                                s.speaker_name = name.into();
+                                s.hand_edited_speaker = true;
+                            }
+                        }
+                    }
+                } else {
+                    return self.err_resp(id, "Specify speaker names or a count");
+                }
+                m.segments = edited;
+                if let Err(e) = self.persist() {
+                    return self.err_resp(id, e);
+                }
+                self.ok_resp(
+                    id,
+                    Some("Speakers updated. Regenerate the summary to include new names.".into()),
+                    None,
+                )
+            }
             "assign_segment_speaker" => {
                 let Some(mid) = p.get("meeting_id").and_then(Value::as_str) else {
                     return self.err_resp(id, "Missing meeting_id");
@@ -1794,7 +2052,11 @@ impl AppController {
                     self.data.recordings.recording_start_notification = v;
                 }
                 if let Some(v) = p.get("default_mic_device").and_then(Value::as_str) {
-                    self.data.recordings.default_mic_device = v.to_string();
+                    self.data.recordings.default_mic_device = if v.is_empty() {
+                        "System Default Microphone".into()
+                    } else {
+                        v.to_string()
+                    };
                 }
                 if let Some(v) = p.get("teams_on_manual_start").and_then(Value::as_bool) {
                     self.data.recordings.teams_on_manual_start = v;

@@ -156,6 +156,11 @@ mod tests {
                 .flat_map(|v| ((*v * 32767.) as i16).to_le_bytes()),
         );
         fs::write(wav.with_extension("teams.pcm"), raw).unwrap();
+        let (final_report, channels) = crate::teams::decode_tracks(&wav, dir.path(), &cfg).unwrap();
+        assert_eq!(channels.len(), final_report.chunks.len());
+        assert_eq!(channels.first(), Some(&false));
+        assert_eq!(channels.last(), Some(&true));
+        assert!(!wav.with_extension("teams.wav").exists());
         let live = Live::start(wav, true, dir.path().to_owned(), cfg);
         for _ in 0..200 {
             std::thread::sleep(Duration::from_millis(100));

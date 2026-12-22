@@ -518,6 +518,11 @@
   .live-wait{display:grid;gap:12px;justify-items:center;margin:auto;color:var(--muted)}
   .live-lines{flex:1;overflow:auto;width:min(736px,100%);margin:44px auto 0;scrollbar-width:thin}
   .live-line{display:grid;grid-template-columns:54px 1fr;gap:14px;margin-bottom:32px;font-size:16px;line-height:1.55}
+  .live-line .edit-source{background:transparent;border:none;color:inherit;font:inherit;cursor:pointer;padding:0}
+  .edit-source::after{content:" ✎";opacity:0}
+  .edit-source:hover::after,.edit-source:focus-visible::after{opacity:1}
+  .live-source-form{display:flex;gap:8px;justify-content:center;align-items:center;margin:10px 0}
+  .live-source-form input{padding:6px;border:1px solid var(--border);border-radius:6px}
   .live-line small{display:block;font-size:12px;color:var(--muted);font-weight:500;margin-bottom:8px}
   .live-line time{font:12px/20px ui-monospace,monospace;color:var(--fg-muted)}
   .live-dot{display:inline-block;background:#e52617;width:10px;height:10px;border-radius:50%}
@@ -533,6 +538,41 @@
   .main:has(.live-page) .floating-pill{display:none}
   .main:has(.simple-home) .floating-pill:not(.recording){display:none}
   .meeting-header{padding-top:18px}
+  .simple-notes{height:100%;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .notes-head{height:74px;flex:none;display:flex;justify-content:center;align-items:center;position:relative}
+  .notes-head .segmented,.notes-actions,.notes-bottom{display:flex;align-items:center;border-radius:32px;box-shadow:0 2px 8px #0001;background:var(--bg-subtle);border:1px solid var(--border-soft);padding:5px;gap:4px}
+  .notes-head .seg-btn{border-radius:24px;display:flex;align-items:center;gap:6px;font-size:14px;padding:8px 14px}
+  .notes-actions{position:absolute;right:16px}
+  .notes-title{width:min(824px,92%);margin:6px auto 24px;display:flex;align-items:center;gap:14px}
+  .notes-title .doc-title-input{flex:1;font-size:24px;min-width:0;font-weight:650}
+  .notes-title>div{text-align:right;color:var(--fg-muted);font-size:15px}
+  .notes-title small{display:block;font-size:11px}
+  .simple-notes .scroll-body{padding:0 max(22px,calc((100% - 736px)/2)) 20px}
+  .simple-notes .turn{border:0;position:relative;padding:0 0 32px 68px;margin:0}
+  .simple-notes .turn-hdr{margin:0 0 8px;height:19px}
+  .simple-notes .turn-left .mono{position:absolute;left:0;top:1px;color:var(--fg-muted);font-size:12px}
+  .simple-notes .turn-left .mono:before{content:'['}.simple-notes .turn-left .mono:after{content:']'}
+  .simple-notes .turn .speaker-tag{background:none!important;border:0;color:var(--muted);padding:0;font-size:12px}
+  .simple-notes .turn:not(:hover):not(:focus-within) :is(.turn-hdr>div:last-child,.turn-left>.btn){opacity:0}
+  .simple-notes .turn>div:nth-child(2){font-size:16px!important;line-height:1.6}
+  .notes-options,.notes-warning,.notes-exports{max-height:26vh;overflow:auto;width:min(900px,95%);margin:0 auto 12px;color:var(--fg-muted);font-size:12px}
+  .notes-warning{color:var(--amber-text)}
+  .notes-exports{display:flex;gap:6px;justify-content:center}
+  .notes-bottom{align-self:center;max-width:98%;margin:12px auto 32px;padding:10px 16px;box-shadow:0 6px 18px #0002;flex:none}
+  .notes-bottom .audio-bar{border:none;background:none;padding:0 6px;gap:6px}
+  .notes-bottom .audio-bar input{min-width:64px;width:125px}
+  .notes-bottom .vu-wrap,.main:has(.simple-notes) .floating-pill:not(.recording){display:none}
+  .notes-bottom .btn{border-radius:18px;font-size:13px}
+  #speaker-review{width:448px;max-width:95vw;padding:20px 20px 12px;border-radius:12px}
+  #speaker-review h2{font-size:16px;font-weight:600;margin:0}
+  #speaker-review p{font-size:12px;color:var(--fg-muted);margin:12px 0 8px}
+  .participant-count,.speaker-line{display:flex;align-items:center;font-size:14px;justify-content:space-between}
+  .participant-count input,.participant-count button[type=button]{background:var(--bg);color:var(--fg);padding:0;text-align:center;border:1px solid var(--border);width:36px;height:32px}
+  .participant-count input::-webkit-inner-spin-button{display:none}
+  #speaker-review section{overflow:auto;max-height:38vh;margin:10px 0}
+  #speaker-review footer{border-top:1px solid var(--border-soft);text-align:right;padding:12px 0 0}
+  .speaker-line{height:44px}.speaker-line>input{border:none;background:transparent;font-size:14px;color:var(--fg)}
+  .speaker-line button{border-radius:16px}
 </style>
 </head>
 <body>
@@ -681,6 +721,11 @@ const ui = {
 
 function glyph(id,size=16){
   const paths={
+    message:'M4 4h16v12H9l-5 4z',folder:'M2 6h7l2 2h10v11H2zM2 18l4-7h16l-2 8',
+    search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+    export:'M12 16V3m-5 5 5-5 5 5M4 13v7h16v-7',
+    copy:'M9 8h11v13H9zM6 16H4V3h11v2',
+    people:'M11 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 20v-2a6 4 0 0 1 12 0v2M15 4a4 4 0 0 1 0 8m1 2a6 4 0 0 1 6 4v2',
     general:'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
     recordings:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
     transcription:'M4 5a8 3 0 1 0 16 0 8 3 0 1 0-16 0v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0',
@@ -701,13 +746,17 @@ function backFromSettings(){ui.nav=ui.beforeSettings||'home';ui.revealedLicenseK
 function renderLivePage(){
   const s=ui.snapshot, m=s.data.meetings.find(x=>x.id===s.recording_meeting_id);
   const lines=s.live_preview?.lines||[], paused=s.paused, level=Math.min(1,(s.mic_level||0)*100);
+  const nameFor=i=>s.live_names?.[i]||(i?'Guest':'You');
   const status=paused?'Paused':s.live_preview?.warning||'Listening...';
   return `<div class="live-page" id="home-workspace">
     <div class="live-head"><div class="live-badge"><i class="live-dot"></i>${paused?'Paused':'Recording'} · ${fmtDur(s.recording_elapsed_seconds)}</div>
       <input class="live-name" aria-label="Meeting title" value="${esc(m?.title||'New Meeting')}" onchange="callIpc('rename_meeting',{id:'${esc(m?.id)}',title:this.value})">
-      <small style="text-align:right;color:var(--fg-muted)">${s.includes_teams?(s.live_preview?.teams_signal?'Mic + Teams':'Mic · Waiting for Teams audio'):'Microphone'}</small></div>
+      <small style="text-align:right;color:var(--fg-muted)">${s.includes_teams?(s.teams_interrupted?'Teams capture interrupted · Check audio':s.live_preview?.teams_signal?(s.mic_signal===false?'Teams · Waiting for microphone audio':'Mic + Teams'):'Mic · Waiting for Teams audio'):'Microphone'}</small></div>
+    ${ui.sourceIndex!=null?`<form class="live-source-form" onsubmit="event.preventDefault();const index=ui.sourceIndex;ui.sourceIndex=null;callIpc('rename_live_source',{index,name:this.elements.source.value})">
+      <label for="source-name">${ui.sourceIndex?'Teams':'Microphone'} speaker</label><input id="source-name" name="source" required maxlength="80" value="${esc(nameFor(ui.sourceIndex))}">
+      <button class="btn btn-primary">Save</button><button type="button" class="btn btn-outline" onclick="ui.sourceIndex=null;renderMain()">Cancel</button></form>`:''}
     ${!lines.length?`<div class="live-wait"><i class="live-dot" style="opacity:.5"></i>${paused?'Paused':esc(s.live_preview?.warning||'Listening for speech...')}<small>Speak to see live transcription</small></div>`:
-      `<div class="live-lines">${lines.map(l=>`<div class="live-line"><time>[${fmtDur(l.at)}]</time><div><small>${esc(l.speaker)}</small>${esc(l.text)}</div></div>`).join('')}<span style="color:var(--fg-muted)"><i class="live-dot" style="opacity:.5"></i> ${esc(status)}</span></div>`}
+      `<div class="live-lines">${lines.map(l=>`<div class="live-line"><time>[${fmtDur(l.at)}]</time><div><small><button class="edit-source" aria-label="Edit speaker labels" title="Rename this audio source" onclick="ui.sourceIndex=${l.speaker==='Guest'?1:0};renderMain();document.getElementById('source-name').select()">${esc(nameFor(l.speaker==='Guest'?1:0))}</button></small>${esc(l.text)}</div></div>`).join('')}<span style="color:var(--fg-muted)"><i class="live-dot" style="opacity:.5"></i> ${esc(status)}</span></div>`}
     <div class="live-controls"><div class="live-bars">${[8,14,19,24].map(h=>`<i style="height:${3+h*level}px"></i>`).join('')}</div>
       <button aria-label="${paused?'Resume':'Pause'} recording" onclick="callIpc('pause_recording',{paused:${!paused}})">${glyph(paused?'play':'pause')}</button>
       <button aria-label="Stop recording" onclick="toggleRecordingFlow()">${glyph('stop',20)}</button></div>
@@ -749,12 +798,15 @@ window.__meetnoteReceive = function(resp) {
       ui.nav='home';
       clearInterval(window._micPoll);
       window._micPoll=setInterval(()=>{
-        if(!ui.polling&&!document.activeElement?.matches?.('input,textarea,select,[contenteditable]')){
+        if(ui.sourceIndex==null&&!ui.polling&&!document.activeElement?.matches?.('input,textarea,select,[contenteditable]')){
           ui.polling=true;callIpc('poll_recording_level',{}).finally(()=>ui.polling=false);
         }
       },600);
     }
-    if(wasRecording&&!ui.snapshot.is_recording){clearInterval(window._micPoll);ui.nav='meetings';ui.meetingTab='transcript';}
+    if(wasRecording&&!ui.snapshot.is_recording){
+      clearInterval(window._micPoll);ui.nav='meetings';ui.meetingTab='transcript';ui.notesTools=null;
+      if(ui.snapshot.data.ui_mode==='simple'&&currentMeeting()?.segments.length&&ui.snapshot.data.pro.diarization_enabled)openSpeakerReview();
+    }
 
     document.body.classList.toggle('dark', !!ui.snapshot.data.dark_mode);
   }
@@ -870,7 +922,7 @@ function renderSidebarNav() {
   }
   const nav = document.getElementById('sidebar-nav');
   let html = `
-    <div class="nav-item ${ui.nav === 'home' ? 'active' : ''}" data-nav="home" onclick="setNav('home')">
+    <div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" class="nav-item ${ui.nav === 'home' ? 'active' : ''}" data-nav="home" onclick="setNav('home')">
       <div class="nav-item-left">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
         <span>Home</span>
@@ -931,14 +983,14 @@ function renderSidebarMeetings() {
   }
   el.innerHTML = list.map(m => `
     <div class="meeting-row ${ui.nav === 'meetings' && data.selected_meeting_id === m.id ? 'active' : ''}" data-meeting-id="${esc(m.id)}">
-      <div class="meeting-row-main" onclick="selectMeeting('${esc(m.id)}')">
+      <div class="meeting-row-main" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" onclick="selectMeeting('${esc(m.id)}')">
         <div class="meeting-row-title">${esc(m.title)}</div>
         <div class="meeting-row-meta">
           <span>${esc(m.created_at.replace(/^(....)-(..)-(..).*/,(_,y,mo,d)=>d+'/'+mo+'/'+y.slice(2)))}</span>
           ${m.duration_seconds?'<span>·</span><span>'+(m.duration_seconds<60?'&lt;1':Math.floor(m.duration_seconds/60))+'m</span>':''}
         </div>
       </div>
-      <button class="del-btn" title="Rename meeting" onclick="event.stopPropagation();promptSidebarRename('${esc(m.id)}','${esc(m.title)}')">✎</button>
+      <button class="del-btn" title="Rename meeting" onclick="event.stopPropagation();promptSidebarRename(this.closest('.meeting-row').dataset.meetingId)">✎</button>
       <button class="del-btn" title="Delete meeting" onclick="event.stopPropagation();callIpc('delete_meeting',{id:'${esc(m.id)}'})">×</button>
     </div>
   `).join('');
@@ -951,10 +1003,9 @@ function renderTranscriptList(m) {
     (!q || s.text.toLowerCase().includes(q) || s.speaker_name.toLowerCase().includes(q))
   );
   if (!segs.length) {
-    return `<div style="padding:20px 12px;color:var(--fg-muted);font-size:12.5px;">
-      ${m.audio_path
-        ? `Imported file <strong>${esc(m.audio_path)}</strong> (${fmtBytes(m.audio_size_bytes)}). Local ASR weights are not installed in this build—add transcript notes below or configure a transcription provider.`
-        : 'No transcript segments yet. Add a note below.'}
+    if(m.segments.length)return '<p style="text-align:center">No matching transcript lines.</p>';
+    return `<div style="padding:32px;text-align:center;color:var(--fg-muted)">
+      ${m.audio_path?'No transcript yet. Check playback, then use Re-transcribe with an installed model.':'No transcript segments yet. Add a note below.'}
     </div>`;
   }
   return segs.map(seg => `
@@ -999,10 +1050,10 @@ function renderHomeWorkspace() {
   const { data, capture, is_recording, recording_elapsed_seconds, mic_level } = ui.snapshot;
   if(is_recording) return renderLivePage();
   if(data.ui_mode==='simple') return `<div class="simple-home" id="home-workspace">
-    <input class="call-title" placeholder="Enter meeting title" value="${esc(ui.callTitle??'New Call')}" oninput="ui.callTitle=this.value">
+    <input class="call-title" placeholder="Enter meeting title" value="${esc(ui.callTitle??'')}" oninput="ui.callTitle=this.value">
     <div class="home-tools"><div class="segmented" id="home-mode-switcher"><button class="seg-btn active">Simple</button><button class="seg-btn" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button></div></div>
     <h1>Welcome to Meetily Pro!</h1><div style="color:var(--fg-muted)">Click the icon to start live transcription</div>
-    <button aria-label="Start recording" class="round-mic" id="home-btn-record" onclick="toggleRecordingFlow()">${glyph('recordings',36)}</button>
+    <button aria-label="${data.recordings.teams_on_manual_start?'Record Teams + Mic':'Start recording'}" class="round-mic" id="home-btn-record" onclick="toggleRecordingFlow()">${glyph('recordings',36)}</button>
     ${/Mac/.test(window.navigator?.platform||'')?(data.recordings.teams_on_manual_start?`<small>Microsoft Teams + Microphone</small><button class="btn btn-outline" onclick="toggleRecordingFlow(false)">Record microphone only</button>`:`<button id="record-teams"  class="btn btn-outline" onclick="toggleRecordingFlow(true)">Record Teams + Mic</button>`):''}
     <details class="home-notes"><summary>Audio settings &amp; recent meetings</summary>
     <p>${esc(capture.status_message)}</p><button class="btn btn-outline" onclick="openSettingsTab('recordings')">Audio Settings</button>
@@ -1059,7 +1110,7 @@ function renderHomeWorkspace() {
           </div>
         </div>` : `
         <div style="border-top:1px solid var(--border-soft);padding-top:12px;font-size:12.5px;color:var(--fg-muted);">
-          <strong>Start Recording</strong> uses your microphone only. On macOS 13+, open the Teams desktop app and choose <strong>Record Teams + Mic</strong> to include both sides. Allow Screen &amp; System Audio Recording when prompted. No video is saved.
+          For both sides of a Teams meeting on macOS 13+, open the Teams desktop app and choose <strong>Record Teams + Mic</strong> to include both sides. Allow System Audio Recording Only on macOS 26+ or Screen &amp; System Audio Recording on earlier versions when prompted. No video is saved.
         </div>`}
     </div>
 
@@ -1112,7 +1163,7 @@ function renderMeetingWorkspace() {
         <select id="meeting-template-select" style="max-width:185px;padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',template_id:this.value})">
           ${data.templates.map(t => `<option value="${esc(t.id)}" ${t.id === data.selected_template_id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
         </select>
-        <button class="btn btn-primary btn-sm" id="btn-regenerate-summary" onclick="generateWithCustomPrompt('${esc(m.id)}')">Re-generate Summary</button>
+        <button class="btn btn-primary btn-sm" id="btn-regenerate-summary" onclick="generateWithCustomPrompt('${esc(m.id)}')">${m.summary?'Re-generate Summary':'Generate Summary'}</button>
         <button class="btn btn-outline btn-sm" id="btn-deterministic-fallback" onclick="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',use_deterministic_fallback:true})">Deterministic Fallback</button>
         <select style="padding:5px 8px;font-size:12px;" onchange="callIpc('generate_summary',{meeting_id:'${esc(m.id)}',language:this.value})">
           ${SUMMARY_LANGUAGES.map(l => `<option value="${l}" ${l === data.summary.summary_language ? 'selected' : ''}>${l}</option>`).join('')}
@@ -1155,7 +1206,7 @@ function renderMeetingWorkspace() {
       <div class="toolbar-group">
         <input id="meeting-search-input" class="input" style="padding:4px 8px;font-size:12px;width:170px;" placeholder="Filter transcript..." value="${esc(ui.meetingSearch)}" oninput="onMeetingSearchInput(this.value)" />
         <button class="chip ${!ui.speakerFilter ? 'active' : ''}" onclick="ui.speakerFilter=null;renderTranscriptSlot()">All</button>
-        ${speakers.map(sp => `<button class="chip ${ui.speakerFilter === sp ? 'active' : ''}" onclick="ui.speakerFilter=${ui.speakerFilter === sp ? 'null' : `'${esc(sp)}'`};renderTranscriptSlot()">${esc(sp)}</button>`).join('')}
+        ${speakers.map(sp => `<button class="chip ${ui.speakerFilter === sp ? 'active' : ''}" onclick="ui.speakerFilter=ui.speakerFilter===this.textContent?null:this.textContent;renderMain()">${esc(sp)}</button>`).join('')}
       </div>
       <div class="toolbar-group">
         <button class="btn btn-outline btn-sm" onclick="callIpc('retranscribe_meeting',{meeting_id:'${esc(m.id)}'})">Re-transcribe</button>
@@ -1169,17 +1220,7 @@ function renderMeetingWorkspace() {
       <button class="btn btn-primary btn-sm" onclick="submitNewSegment('${esc(m.id)}')">Add Line</button>
     </div>`;
 
-  const headerHtml = `
-    <div class="meeting-header">
-      <div class="meeting-header-top">
-        <input class="doc-title-input" id="meeting-title-input" value="${esc(m.title)}" onchange="callIpc('rename_meeting',{id:'${esc(m.id)}',title:this.value})" />
-        ${isSimple ? `
-          <div class="segmented" role="tablist">
-            <button class="seg-btn ${ui.meetingTab === 'summary' ? 'active' : ''}" data-meeting-tab="summary" onclick="ui.meetingTab='summary';renderMain()">AI Summary</button>
-            <button class="seg-btn ${ui.meetingTab === 'transcript' ? 'active' : ''}" data-meeting-tab="transcript" onclick="ui.meetingTab='transcript';renderMain()">Transcript</button>
-          </div>` : ''}
-      </div>
-      <div class="meta-row">
+  const metaHtml = `<div class="meta-row">
         <span class="meta-pill">${esc(m.created_at)}</span>
         <span class="meta-pill">${fmtDur(m.duration_seconds)}</span>
         <span class="meta-pill blue">${esc(m.engine_used)} • ${esc(m.model_used)}</span>
@@ -1191,13 +1232,51 @@ function renderMeetingWorkspace() {
           : `<span class="meta-pill green" id="summary-source-badge">${esc(m.summary.generation_source || 'Local LLM')} • ${esc(m.summary.model)}${m.summary.generation_duration_ms ? ' • ' + (m.summary.generation_duration_ms / 1000).toFixed(1) + 's' : ''}</span>`) : ''}
       </div>
       ${m.transcription_note ? `<div style="font-size:11.5px;color:var(--fg-muted);">${esc(m.transcription_note)}</div>` : ''}
+`;
+  const headerHtml = `
+    <div class="meeting-header">
+      <div class="meeting-header-top">
+        <input class="doc-title-input" id="meeting-title-input" value="${esc(m.title)}" onchange="callIpc('rename_meeting',{id:'${esc(m.id)}',title:this.value})" />
+        ${isSimple ? `
+          <div class="segmented" role="tablist">
+            <button class="seg-btn ${ui.meetingTab === 'summary' ? 'active' : ''}" data-meeting-tab="summary" onclick="ui.meetingTab='summary';renderMain()">AI Summary</button>
+            <button class="seg-btn ${ui.meetingTab === 'transcript' ? 'active' : ''}" data-meeting-tab="transcript" onclick="ui.meetingTab='transcript';renderMain()">Transcript</button>
+          </div>` : ''}
+      </div>
+      ${metaHtml}
     </div>`;
 
   if (isSimple) {
-    if (ui.meetingTab === 'summary') {
-      return `${headerHtml}${audioPlayerBar}${summaryToolbar}<div class="scroll-body">${renderSummaryBody(m, data)}</div>`;
-    }
-    return `${headerHtml}${audioPlayerBar}${transcriptToolbar}<div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>${addNoteBar}`;
+    const transcript=ui.meetingTab==='transcript';
+    const tool=(title,icon,action)=>`<button class="icon-btn" title="${title}" aria-label="${title}" onclick="${action}">${glyph(icon,17)}</button>`;
+    return `<div class="simple-notes">
+      <div class="notes-head">
+        <div class="segmented" role="tablist">
+          <button class="seg-btn ${transcript?'':'active'}" data-meeting-tab="summary" onclick="ui.meetingTab='summary';renderMain()">${glyph('summary')}<span>AI Summary</span></button>
+          <button class="seg-btn ${transcript?'active':''}" data-meeting-tab="transcript" onclick="ui.meetingTab='transcript';renderMain()">${glyph('message')}<span>Transcript</span></button>
+        </div>
+        <div class="notes-actions">
+          ${tool('Search transcript','search',"ui.meetingTab='transcript';ui.notesTools='search';renderMain();document.getElementById('meeting-search-input').focus()")}
+          ${tool('Export','export',"ui.notesTools=ui.notesTools==='export'?null:'export';renderMain()")}
+          ${tool('Open recordings folder','folder',"callIpc('open_recordings_folder',{})")}
+          ${tool('Meeting options','general',"ui.notesTools=ui.notesTools==='details'?null:'details';renderMain()")}
+        </div>
+      </div>
+      <div class="notes-title"><input class="doc-title-input" id="meeting-title-input" aria-label="Meeting title" value="${esc(m.title)}" onchange="callIpc('rename_meeting',{id:'${esc(m.id)}',title:this.value})">
+        <div>${esc(m.created_at.slice(0,10))}<small>${esc(m.created_at.slice(11))}</small></div></div>
+      ${ui.notesTools==='details'?`<div class="notes-options">${metaHtml}${transcript?transcriptToolbar+addNoteBar:''}</div>`:''}
+      ${ui.notesTools==='search'&&transcript?transcriptToolbar:''}
+      ${ui.notesTools==='export'?`<div class="notes-exports">${['md','pdf','docx','json','txt','srt','vtt'].map(f=>`<button class="btn btn-outline btn-sm" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'${f}'})">${f.toUpperCase()}</button>`).join('')}</div>`:''}
+      ${!ui.notesTools&&m.transcription_note&&/missing|no speech|failed|interrupted|no audible|could not|unavailable/i.test(m.transcription_note)?`<div class="notes-warning">${esc(m.transcription_note)}</div>`:''}
+      ${transcript?`<div class="scroll-body" id="transcript-list-slot">${renderTranscriptList(m)}</div>`:`<div class="scroll-body">${renderSummaryBody(m,data)}</div>`}
+      ${!transcript?summaryToolbar:''}
+      <div class="notes-bottom">
+        ${tool(transcript?'Copy Transcript':'Copy Summary','copy',transcript?'copyTranscript()':'copySummary()')}
+        ${transcript?`<button class="btn btn-outline btn-sm" onclick="openSpeakerReview()">${glyph('people')} Speakers</button>`:''}
+        ${audioPlayerBar}
+        ${transcript?`<button class="btn btn-outline btn-sm" onclick="callIpc('retranscribe_meeting',{meeting_id:'${esc(m.id)}'})">↻ Retranscribe</button>`:''}
+      </div>
+    </div>`;
   }
 
   // Full mode: rich side-by-side split view
@@ -1309,7 +1388,7 @@ function renderSettingsView() {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
             <div>
               <strong>Stop Recording Automatically</strong> <span class="pro-badge">PRO</span>
-              <div style="font-size:12px;color:var(--fg-muted);">End the recording when all detected meeting apps close. Needs Automatic Meeting Detection, turned on automatically when you enable this.</div>
+              <div style="font-size:12px;color:var(--fg-muted);">End recording when the meeting app releases your microphone. Needs Automatic Meeting Detection, turned on automatically when you enable this.</div>
             </div>
             ${renderSwitch('sw-auto-stop', r.auto_record_end_enabled, "callIpc('update_recordings',{auto_record_end_enabled:this.checked})", 'Stop Recording Automatically')}
           </div>
@@ -1345,20 +1424,23 @@ function renderSettingsView() {
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <div class="card-title" style="margin:0;">Audio Devices</div>
-          <button class="btn btn-outline btn-sm" onclick="callIpc('bootstrap',{})">Refresh</button>
+          <button class="btn btn-outline btn-sm" onclick="refreshDevices()">Refresh</button>
         </div>
         <div class="form-grid">
           <div class="field"><label>Microphone ${capture.active_mic_device ? `(Active: ${esc(capture.active_mic_device)})` : ''}</label>
             <select id="sel-mic-device" onchange="callIpc('update_recordings',{default_mic_device:this.value})">
+              <option value="" data-system-default="true" ${!r.default_mic_device||r.default_mic_device==='System Default Microphone'?'selected':''}>Default Microphone${capture.mic_device_details?.some(d=>d.is_default)?' · '+esc(capture.mic_device_details.find(d=>d.is_default).name):''}</option>
+              ${r.default_mic_device && r.default_mic_device!=='System Default Microphone' && !capture.mic_device_details?.some(d=>d.name===r.default_mic_device)?`<option selected disabled>${esc(r.default_mic_device)} (Disconnected)</option>`:''}
               ${(capture.mic_device_details && capture.mic_device_details.length
                 ? capture.mic_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_mic_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 1}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
                 : '<option value="">No cpal input devices detected</option>')}
             </select>
+            ${!capture.live_audio_supported?`<small style="color:var(--amber-text)">${esc(capture.status_message)}</small>`:''}
           </div>
           ${/Mac/.test(window.navigator?.platform||'')?`<div class="field"><label>System Audio</label>
             <select id="recording-source" onchange="callIpc('update_recordings',{teams_on_manual_start:this.value==='teams'})">
               <option value="mic">Microphone only</option><option value="teams" ${r.teams_on_manual_start?'selected':''}>Microsoft Teams + Microphone</option>
-            </select><small>Applies to manual starts. Teams desktop must be open. Automatic starts use only the microphone.</small></div>`:''}
+            </select><small>Applies to manual starts. Teams desktop must be open for combined recording. Detected Teams calls include both sources.</small></div>`:''}
           <div class="field"><label>Available playback devices (reference only)</label>
             <select id="sel-system-device">
               ${(capture.output_device_details && capture.output_device_details.length
@@ -1617,7 +1699,7 @@ function renderSettingsView() {
         <div class="toggle-row">
           <div>
             <strong>Meeting Detection</strong> <span class="pro-badge">PRO</span>
-            <div style="font-size:12px;color:var(--fg-muted);">Automatically detect when supported meeting apps are running</div>
+            <div style="font-size:12px;color:var(--fg-muted);">Detect when a supported meeting app uses your microphone on macOS 14.2 or later.</div>
           </div>
           ${renderSwitch('sw-meeting-detection', p.meeting_detection_enabled, "callIpc('update_pro_config',{meeting_detection_enabled:this.checked})", 'Meeting Detection')}
         </div>
@@ -1975,7 +2057,7 @@ function renderMain() {
   const capBanner = document.getElementById('capture-banner');
   if (ui.showCaptureNotice) {
     capBanner.classList.remove('hidden');
-    capBanner.innerHTML = `<span>${esc(ui.snapshot.capture.status_message)}</span><button class="btn btn-outline btn-sm" onclick="ui.showCaptureNotice=false;renderMain()">Dismiss</button>`;
+    capBanner.innerHTML = `<span>${esc(ui.captureError||ui.snapshot.capture.status_message)}</span><button class="btn btn-outline btn-sm" onclick="ui.showCaptureNotice=false;renderMain()">Dismiss</button>`;
   } else {
     capBanner.classList.add('hidden');
   }
@@ -2039,8 +2121,70 @@ function renderTranscriptSlot() {
   if (m && slot) slot.innerHTML = renderTranscriptList(m);
 }
 
+function openSpeakerReview(merge=false){
+  const m=currentMeeting();
+  if(!m?.segments.length)return showToast('Transcribe audio first.');
+  ui.review={id:m.id,merge,names:[...new Set(m.segments.map(s=>s.speaker_name))]};
+  renderModal();
+}
+let samplePlayer;
+function stopSample(){if(samplePlayer){samplePlayer.pause();samplePlayer=null}}
+function closeSpeakerReview(){stopSample();ui.review=null;renderModal()}
+function playSpeaker(i){
+  const m=currentMeeting();
+  const seg=m.segments.filter(s=>s.speaker_name===ui.review.names[i]).sort((a,b)=>(b.audio_end_time-b.audio_start_time)-(a.audio_end_time-a.audio_start_time))[0];
+  document.getElementById('real-audio-el')?.pause();
+  stopSample();
+  const a=samplePlayer=new Audio(m.audio_url);
+  a.onloadedmetadata=()=>{a.currentTime=seg.audio_start_time;a.play().catch(e=>showToast(e.message))};
+  a.ontimeupdate=()=>{if(a.currentTime>=Math.min(seg.audio_start_time+6,seg.audio_end_time))a.pause()};
+  a.onerror=()=>showToast('The speaker sample could not be played.');
+}
+async function saveSpeakers(rerun=false){
+  const r=ui.review;
+  const payload={meeting_id:r.id};
+  if(rerun) {
+    payload.count=Number(document.getElementById('participant-count').value);
+    if(!Number.isInteger(payload.count)||payload.count<1||payload.count>32)return showToast('Choose 1 to 32 speakers.');
+  } else {
+    const dest=document.getElementById('merge-target')?.value;
+    payload.names=Object.fromEntries(r.names.map((name,i)=>[name,r.merge?
+      (document.getElementById('sp-'+i).checked?dest:name):document.getElementById('sp-'+i).value.trim()]));
+    if(r.names.every(n=>n===payload.names[n]))return closeSpeakerReview();
+  }
+  stopSample();
+  const response=await callIpc('review_speakers',payload);
+  if(response.ok)rerun?openSpeakerReview():closeSpeakerReview();
+}
+function speakerReviewHtml(r,m){
+  const n=r.names.length;
+  return `<div class="modal-backdrop" style="background:#000b">
+    <div class="modal" role="dialog" aria-label="Name your speakers" id="speaker-review">
+      <button class="icon-btn" style="float:right" aria-label="Close speaker naming" onclick="closeSpeakerReview()">×</button>
+      <h2>Name your speakers</h2>
+      <p>${n} speaker${n===1?'':'s'} detected · Not right? Type the number and press Enter.</p>
+      <form class="participant-count" onsubmit="event.preventDefault();saveSpeakers(true)">
+        <span style="flex:1">Participants</span>
+        <button type="button" aria-label="Decrease speaker count" onclick="document.getElementById('participant-count').stepDown()">−</button>
+        <input aria-label="Expected number of speakers" id="participant-count" type="number" min="1" max="32" value="${n}">
+        <button type="button" aria-label="Increase speaker count" onclick="document.getElementById('participant-count').stepUp()">+</button>
+        <button class="btn btn-primary" style="margin-left:8px" ${m.audio_path?'':'disabled'}>Re-run</button>
+      </form>
+      <p>Play the sample, then click to name each speaker</p>
+      <div class="segmented"><button class="seg-btn ${r.merge?'':'active'}" onclick="openSpeakerReview()">Name · ${n}</button>
+      <button class="seg-btn ${r.merge?'active':''}" onclick="openSpeakerReview(true)">Merge</button></div>
+      ${r.merge?`<label> Merge into <select id="merge-target">${r.names.map(name=>`<option>${esc(name)}</option>`).join('')}</select></label>`:''}
+      <section>${r.names.map((name,i)=>`<div class="speaker-line">
+        ${r.merge?`<label><input type="checkbox" id="sp-${i}"> ${esc(name)}</label>`:`<input id="sp-${i}" maxlength="80" aria-label="Rename ${esc(name)}" value="${esc(name)}">`}
+        <button class="btn btn-outline btn-sm" aria-label="Listen to ${esc(name)}" onclick="playSpeaker(${i})" ${m.audio_url?'':'disabled'}>${glyph('play',13)} Listen</button>
+      </div>`).join('')}</section>
+      <footer><button class="btn btn-outline" onclick="saveSpeakers()">✓ Done</button></footer>
+    </div></div>`;
+}
+
 function renderModal() {
   const slot = document.getElementById('modal-slot');
+  if(ui.review && ui.review.id===currentMeeting()?.id){slot.innerHTML=speakerReviewHtml(ui.review,currentMeeting());return;}
   if (ui.showConnectProviderModal) {
     const defProv = ui.connectProviderDefault || 'OpenAI';
     slot.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this){ui.showConnectProviderModal=false;renderModal()}">
@@ -2095,7 +2239,7 @@ function renderModal() {
         <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:10px;"><strong>Version 1.11.2</strong> — Rebuilt from the MIT-licensed Meetily (Zackriya Solutions) for more advanced customization.</p>
         <h3>From Meetily</h3><p>Meeting Notes, recording controls, transcript editing, speaker labels, AI summaries, templates, and the five Settings tabs follow Meetily Pro.</p>
         <h3>Added in OpenMeeting</h3><p>Full mode adds a split workspace, speaker profiles, local model checks, custom prompts, extra exports, advanced audio controls, and the local API. Manual Stop blocks repeat starts while meeting apps remain open.</p>
-        <h3>Adapted from Meetrium</h3><p>Record Teams + Mic uses ScreenCaptureKit to include the Teams desktop app. Live captions show the microphone and guest tracks. Export timed captions as SRT or WebVTT.</p>
+        <h3>Adapted from Meetrium</h3><p>Record Teams + Mic uses Core Audio on macOS 26+ and ScreenCaptureKit on earlier supported systems to include the Teams desktop app. Live captions show the microphone and guest tracks. Export timed captions as SRT or WebVTT.</p>
         <p>OpenMeeting runs independently. A Meetily subscription or license is not linked to this build.</p>
         <p style="font-size:12px;color:var(--fg-muted);margin-bottom:14px;"><strong>MIT Attribution:</strong> OpenMeeting (github.com/yravg/OpenMeeting) is licensed under the MIT License and rebuilt from Meetily by Zackriya Solutions (github.com/Zackriya-Solutions/meetily).</p>
         <div style="text-align:right;"><button class="btn btn-primary btn-sm" onclick="ui.showAbout=false;renderModal()">Close</button></div>
@@ -2145,8 +2289,18 @@ function renderAll() {
 
 // Actions
 function setNav(n) { ui.nav = n; if (n !== 'settings') ui.revealedLicenseKey = null; renderAll(); }
+async function refreshDevices(){
+  const response=await callIpc('refresh_audio_devices',{});
+  if(!response.ok)return;
+  for(const delay of [400,800,1500]){
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    if(ui.nav!=='settings'||ui.settingsTab!=='recordings')return;
+    const res=await callIpc('bootstrap',{});
+    if(res.snapshot.capture.mic_devices.length||res.snapshot.capture.system_devices.length)return;
+  }
+}
 function openSettingsTab(tab) { if(ui.nav!=='settings')ui.beforeSettings=ui.nav;ui.nav = 'settings'; ui.settingsTab = tab; ui.revealedLicenseKey = null; renderAll(); }
-function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; ui.revealedLicenseKey = null; return callIpc('select_meeting', { id }); }
+function selectMeeting(id) { ui.notesTools=null;ui.meetingSearch='';ui.audioCurrentTime=0;ui.audioPlaying=false;ui.nav = 'meetings'; ui.speakerFilter = null; ui.revealedLicenseKey = null; return callIpc('select_meeting', { id }); }
 function toggleEditSeg(id) { ui.editingSegId = ui.editingSegId === id ? null : id; renderTranscriptSlot(); }
 function onMeetingSearchInput(val) { ui.meetingSearch = val; renderTranscriptSlot(); }
 let recordingTransition = null;
@@ -2167,9 +2321,9 @@ function changeRecordingState(teams) {
   ui.nav = 'home';
   return callIpc('start_recording', {teams: teams === true,title:ui.callTitle||''}).then((resp) => {
     if (resp && resp.ok) {
-      ui.skipNotice=false;
+      ui.showCaptureNotice=false;ui.captureError=null;ui.skipNotice=false;ui.sourceIndex=null;renderMain();
     } else {
-      ui.showCaptureNotice = true;
+      ui.captureError=resp?.error;ui.showCaptureNotice = true;
       renderMain();
     }
     return resp;
@@ -2183,11 +2337,15 @@ function generateWithCustomPrompt(mid) {
   return callIpc('generate_summary', { meeting_id: mid, custom_prompt: cp });
 }
 
-function promptSidebarRename(id, currentTitle) {
-  const next = typeof window.prompt === 'function' ? window.prompt('Rename meeting:', currentTitle) : null;
-  if (next && next.trim()) {
-    callIpc('rename_meeting', { id, title: next.trim() });
-  }
+function promptSidebarRename(id) {
+  const row=Array.from(document.querySelectorAll('.meeting-row')).find(node=>node.dataset.meetingId===id);
+  const title=row.querySelector('.meeting-row-title');
+  const edit=document.createElement('input');
+  edit.value=title.textContent;edit.className='input';edit.setAttribute('aria-label','Edit meeting title');
+  edit.onclick=e=>e.stopPropagation();
+  edit.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){edit.value='';edit.blur()}else if(e.key==='Enter')edit.blur()};
+  edit.onblur=()=>{if(edit.value.trim())callIpc('rename_meeting',{id,title:edit.value.trim()});else renderSidebarMeetings()};
+  title.replaceWith(edit);edit.select();
 }
 
 function wireRealAudioElement() {

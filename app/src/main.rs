@@ -346,6 +346,9 @@ fn main() -> wry::Result<()> {
     let screenshot_path = cli.screenshot;
 
     let mut hotkey_mgr: Option<global_hotkey::GlobalHotKeyManager> = None;
+    if !headless_shot {
+        controller.enable_meeting_alerts();
+    }
     let mut floating_pill = macos_native::FloatingPillController::new();
     let mut last_pill_sync = Instant::now();
 
@@ -437,7 +440,13 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     let was_recording = controller.live_recorder.is_some();
+                    controller.handle_alert();
                     controller.poll_meeting_detection_tick(false);
+                    if let Some(error) = controller.alert_error.take() {
+                        if let Ok(msg) = serde_json::to_string(&error) {
+                            let _=webview.evaluate_script(&format!("ui.captureError={msg};ui.showCaptureNotice=true;renderMain()"));
+                        }
+                    }
                     if was_recording != controller.live_recorder.is_some() {
                         let _ = webview.evaluate_script("callIpc('bootstrap', {})");
                     }

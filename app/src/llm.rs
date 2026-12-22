@@ -595,6 +595,47 @@ fn supported_action(owner: &str, due: &str, segments: &[TranscriptSegment]) -> b
         })
 }
 
+fn duplicate_action(row: &str, cells: &[String]) -> bool {
+    if cells.len() < 3 {
+        return false;
+    }
+    let parts: Vec<_> = row
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    if parts.len() < 3 || !parts[2].eq_ignore_ascii_case(cells[2].trim()) {
+        return false;
+    }
+    let significant = |s: &str| {
+        s.split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase()
+            })
+            .filter(|w| w.len() > 2 && !matches!(w.as_str(), "the" | "for" | "and" | "will"))
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let task = significant(parts[1]);
+    let other = significant(&cells[1]);
+    let same_owner = parts[0].eq_ignore_ascii_case(&cells[0]);
+    let related = task.len() >= 2
+        && crate::engine::normalized_edit_distance(
+            &parts[0].to_lowercase(),
+            &cells[0].to_lowercase(),
+        ) <= 0.20;
+    (same_owner || related) && !task.is_empty() && task.is_subset(&other)
+}
+
+#[test]
+fn echo_duplicate_does_not_hide_distinct_tasks() {
+    let row = "| Alice | send the shipping plan | Friday | cited | 00:10 |";
+    let task = |action: &str| vec!["Alice".into(), action.into(), "Friday".into()];
+    assert!(duplicate_action(row, &task("Send shipping plan by Friday")));
+    assert!(!duplicate_action(row, &task("Send inspection report")));
+}
+
 /// Parses a raw model reply into the selected template's exact Markdown structure:
 /// - Only level-2 (`## `) headings start a new section (`###` stays inside the current section)
 /// - Any preamble before the first `## ` heading is discarded
@@ -610,6 +651,32 @@ pub fn parse_llm_summary_into_template(
         if segment.text.split_whitespace().count() < 16 && segment.text.chars().count() < 100 {
             return format!("## Transcript excerpt\n\nOnly one short utterance was recognized. Check playback before using it as meeting notes.\n\n[{}] {}\n", segment.timestamp,segment.text);
         }
+    }
+    // On sparse two-channel recordings, avoid attributing a narrative to
+    // a few isolated words or to near-silence.
+    if meeting.audio_path.is_some()
+        && meeting.segments.len() > 1
+        && meeting
+            .segments
+            .iter()
+            .filter(|s| s.text.split_whitespace().count() >= 5)
+            .count()
+            == 1
+        && meeting
+            .segments
+            .iter()
+            .map(|s| s.text.split_whitespace().count())
+            .sum::<usize>()
+            < 40
+    {
+        let mut md=String::from("## Transcript excerpts\n\nToo little speech for reliable meeting minutes. Verify these lines against playback.\n\n");
+        for seg in &meeting.segments {
+            md.push_str(&format!(
+                "- [{}] {} — {}\n",
+                seg.timestamp, seg.speaker_name, seg.text
+            ));
+        }
+        return md;
     }
     let mut parsed_sections: Vec<(String, String)> = Vec::new();
     let mut current_heading: Option<String> = None;
@@ -662,6 +729,47 @@ pub fn parse_llm_summary_into_template(
         md.push_str(&format!("## {}\n", sec.title));
         let lower_title = sec.title.to_lowercase();
         let body = find_body_for(&sec.title);
+        if lower_title == "key decisions" && !body.as_deref().is_some_and(|b| b.contains("### ")) {
+            let speech = meeting
+                .segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut found = false;
+            for sentence in speech.split_inclusive(['.', '!', '?']).map(str::trim) {
+                let lower = sentence.to_lowercase();
+                if [
+                    "we decided ",
+                    "we agreed ",
+                    "we approved ",
+                    "we selected ",
+                    "the team decided ",
+                    "the team agreed ",
+                ]
+                .iter()
+                .any(|start| lower.starts_with(start))
+                {
+                    md.push_str(&format!("- {sentence}\n"));
+                    found = true;
+                }
+            }
+            if found {
+                md.push('\n');
+                continue;
+            }
+            if meeting
+                .transcription_note
+                .as_deref()
+                .is_some_and(|n| n.contains("Separate local transcripts"))
+                && speech.split_whitespace().count() < 120
+                && speech.contains(" will ")
+                && !speech.to_lowercase().contains("decision")
+            {
+                md.push_str("- No explicit decision identified.\n\n");
+                continue;
+            }
+        }
 
         match sec.format.as_str() {
             "string" => {
@@ -753,7 +861,7 @@ pub fn parse_llm_summary_into_template(
 
                 // Prefer the original commitment to an inferred assignee or deadline.
                 let mut commitments = Vec::new();
-                if is_action_table && col_count == 5 && meeting.audio_path.is_some() {
+                if is_action_table && col_count == 5 {
                     let mut joined = String::new();
                     let mut offsets = Vec::new();
                     for seg in &meeting.segments {
@@ -793,7 +901,14 @@ pub fn parse_llm_summary_into_template(
                         }
                         let cells = [owner, action, due, sentence, seg.timestamp.as_str()]
                             .map(|v| v.replace(['|', '\n'], " "));
-                        commitments.push(format!("| {} |\n", cells.join(" | ")));
+                        let row = format!("| {} |\n", cells.join(" | "));
+                        let prefix = row.rsplit_once(" | ").unwrap().0;
+                        if !commitments
+                            .iter()
+                            .any(|old: &String| old.starts_with(prefix))
+                        {
+                            commitments.push(row);
+                        }
                     }
                 }
 
@@ -823,10 +938,7 @@ pub fn parse_llm_summary_into_template(
                             }
                             cells.truncate(col_count);
                             if is_action_table {
-                                if commitments
-                                    .iter()
-                                    .any(|row| row.starts_with(&format!("| {} |", cells[0])))
-                                {
+                                if commitments.iter().any(|row| duplicate_action(row, &cells)) {
                                     continue;
                                 }
                                 if col_count >= 3
@@ -897,6 +1009,90 @@ pub fn parse_llm_summary_into_template(
     md
 }
 
+// For summary input only, discard lower-confidence echoes from the other
+// source when the sentence is almost identical and the deadline is explicit.
+// Keep the saved transcript verbatim, including alternative spellings.
+fn reduce_echoes(meeting: &mut Meeting) {
+    if !meeting
+        .transcription_note
+        .as_deref()
+        .is_some_and(|n| n.contains("Separate local transcripts"))
+    {
+        return;
+    }
+    let rows = meeting.segments.clone();
+    for segment in &mut meeting.segments {
+        let mut kept = Vec::new();
+        for sentence in segment.text.split_inclusive(['.', '!', '?']).map(str::trim) {
+            let words = sentence.split_whitespace().collect::<Vec<_>>();
+            let duplicate = words.len() >= 7
+                && sentence.len() < 256
+                && sentence.contains(" will ")
+                && !sentence.contains(" by ")
+                && rows.iter().any(|other| {
+                    if other.speaker_key == segment.speaker_key
+                        || other.confidence <= segment.confidence
+                        || (other.audio_start_time - segment.audio_start_time).abs() > 30.0
+                    {
+                        return false;
+                    }
+                    other
+                        .text
+                        .split_inclusive(['.', '!', '?'])
+                        .map(str::trim)
+                        .any(|candidate| {
+                            candidate.len() < 256
+                                && candidate.contains(" will ")
+                                && candidate.contains(" by ")
+                                && candidate.split_whitespace().last() == words.last().copied()
+                                && candidate
+                                    .chars()
+                                    .filter(char::is_ascii_digit)
+                                    .eq(sentence.chars().filter(char::is_ascii_digit))
+                                && crate::engine::normalized_edit_distance(
+                                    &candidate.to_lowercase(),
+                                    &sentence.to_lowercase(),
+                                ) <= 0.20
+                        })
+                });
+            if !duplicate {
+                kept.push(sentence);
+            }
+        }
+        segment.text = kept.join(" ");
+    }
+    meeting.segments.retain(|s| !s.text.trim().is_empty());
+}
+
+// Keep long calls within the local model's prompt window. Every segment
+// belongs to one time range, including the end of the meeting.
+fn summary_ranges(segments: &[crate::models::TranscriptSegment]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut bytes = 0;
+    for (i, s) in segments.iter().enumerate() {
+        let len = s.text.len() + s.speaker_name.len() + s.timestamp.len() + 6;
+        if i > start && bytes + len > 6400 {
+            ranges.push(start..i);
+            start = i;
+            bytes = 0;
+        }
+        bytes += len;
+    }
+    ranges.push(start..segments.len());
+    ranges
+}
+
+#[test]
+fn long_summary_covers_every_segment_in_order() {
+    let data = crate::models::AppData::default_with_recordings_dir(String::new());
+    let mut segments = vec![data.meetings[0].segments[0].clone(); 300];
+    segments.last_mut().unwrap().text = "Final decision".into();
+    let ranges = summary_ranges(&segments);
+    assert!(ranges.len() > 1);
+    assert!(ranges.into_iter().flatten().eq(0..segments.len()));
+}
+
 /// Generates a genuine Local LLM summary using the configured `llama-cli` and GGUF model.
 pub fn generate_local_llm_summary(
     meeting: &Meeting,
@@ -913,17 +1109,40 @@ pub fn generate_local_llm_summary(
         return Err(readiness.message);
     }
 
-    let prompt = build_summary_prompt(meeting, template, summary_cfg);
-    let (raw_completion, duration_ms) = run_llama_cli(
-        Path::new(&readiness.binary_path),
-        Path::new(&readiness.model_path),
-        &prompt,
-        512,
-        summary_cfg.cancel_drain_timeout_secs.max(180),
-        cancel_flag,
-    )?;
-
-    let body_md = parse_llm_summary_into_template(&raw_completion, meeting, template);
+    let parts = summary_ranges(&meeting.segments);
+    let mut duration_ms = 0;
+    let mut body_md = String::new();
+    let mut section = meeting.clone();
+    section.summary = None;
+    for (idx, range) in parts.iter().enumerate() {
+        if cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            return Err("Summary generation cancelled".into());
+        }
+        section.segments = meeting.segments[range.clone()].to_vec();
+        let mut prompt_source = section.clone();
+        reduce_echoes(&mut prompt_source);
+        let prompt = build_summary_prompt(&prompt_source, template, summary_cfg);
+        let (raw, elapsed) = run_llama_cli(
+            Path::new(&readiness.binary_path),
+            Path::new(&readiness.model_path),
+            &prompt,
+            512,
+            summary_cfg.cancel_drain_timeout_secs.max(180),
+            cancel_flag,
+        )
+        .map_err(|e| format!("Summary part {} of {} failed. {e}", idx + 1, parts.len()))?;
+        duration_ms += elapsed;
+        if parts.len() > 1 {
+            body_md.push_str(&format!(
+                "\n## Part {} of {} · {} – {}\n\n",
+                idx + 1,
+                parts.len(),
+                section.segments[0].timestamp,
+                crate::engine::format_duration(section.segments.last().unwrap().audio_end_time)
+            ));
+        }
+        body_md.push_str(&parse_llm_summary_into_template(&raw, &section, template));
+    }
     let model_name = Path::new(&readiness.model_path)
         .file_name()
         .and_then(|n| n.to_str())

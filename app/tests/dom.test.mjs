@@ -159,15 +159,22 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     const preview=vm.runInContext(`(()=>{
       const old=ui.snapshot;
       ui.snapshot={...old,is_recording:true,recording_meeting_id:old.data.meetings[0].id,
-        includes_teams:true,live_preview:{teams_signal:true,lines:[{at:4,speaker:'Guest',text:'Test <caption>'}]}};
+        mic_signal:true,includes_teams:true,live_preview:{teams_signal:true,lines:[{at:4,speaker:'Guest',text:'Test <caption>'}]}};
       const live=renderLivePage();
       ui.snapshot.paused=true;
       const paused=renderLivePage();
-      ui.snapshot=old;return [live,paused];
+      ui.snapshot.mic_signal=false;
+      const noMic=renderLivePage();
+      ui.snapshot.teams_interrupted=true;
+      const lost=renderLivePage();
+      ui.snapshot=old;return [live,paused,noMic,lost];
     })()`,sandbox);
     assert.ok(preview[0].includes('Guest') && preview[0].includes('[00:04]') && preview[0].includes('Test &lt;caption&gt;'));
     assert.ok(preview[0].includes('Pause recording') && preview[1].includes('Resume recording'));
     assert.ok(preview[0].includes('Mic + Teams'));
+    assert.ok(preview[0].includes('Edit speaker labels'));
+    assert.ok(preview[2].includes('Waiting for microphone audio'));
+    assert.ok(preview[3].includes('Teams capture interrupted'));
     // Verify Home is a distinct live/home workspace separate from Meeting Notes and includes the compact mode switcher
     const homeHtml = document.getElementById('main-content').innerHTML;
     assert.ok(homeHtml.includes('id="home-workspace"'), 'Default view must be distinct Home workspace');
@@ -185,6 +192,13 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(detailHtml.includes('>Transcript<'), 'Transcript tab must not include segment count');
     assert.ok(!detailHtml.includes('Transcript ('), 'Transcript tab must not have (N) suffix');
 
+    assert.ok(detailHtml.includes('notes-bottom') && detailHtml.includes('Open recordings folder'));
+    sandbox.openSpeakerReview();
+    const review=document.getElementById('modal-slot').innerHTML;
+    for(const label of ['Name your speakers','Re-run','Listen','Merge','Done']) assert.ok(review.includes(label));
+    sandbox.openSpeakerReview(true);
+    assert.ok(document.getElementById('modal-slot').innerHTML.includes('merge-target'));
+    sandbox.closeSpeakerReview();
     // 2. Verify search input node stability (no caret loss)
     const searchInputBefore = document.getElementById('global-search-input');
     searchInputBefore.value = 'Sample';
@@ -523,6 +537,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     const recHtml = document.getElementById('main-content').innerHTML;
     assert.ok(recHtml.includes('id="meeting-detection-panel"'), 'Recordings settings must show real meeting detection panel');
     assert.ok(recHtml.includes('id="btn-poll-detection"'), 'Detection panel must offer Poll Now');
+    assert.ok(recHtml.includes('value="" data-system-default="true"'));
     assert.ok(recHtml.includes('id="sel-mic-device"'), 'Recordings settings must show cpal mic device selector');
     assert.ok(!recHtml.includes('System Default Microphone'), 'Old placeholder mic name must not appear');
     const pollResp = await sandbox.callIpc('poll_meeting_detection', {});

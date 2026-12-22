@@ -481,6 +481,17 @@ pub fn diarize_meeting_segments(
     pro_cfg: &ProConfig,
     work_dir: &Path,
 ) -> Result<(usize, String), String> {
+    diarize_with_count(audio_path, segments, profiles, pro_cfg, work_dir, 0)
+}
+
+pub fn diarize_with_count(
+    audio_path: &Path,
+    segments: &mut Vec<TranscriptSegment>,
+    profiles: &mut Vec<SpeakerProfile>,
+    pro_cfg: &ProConfig,
+    work_dir: &Path,
+    count: usize,
+) -> Result<(usize, String), String> {
     if !pro_cfg.diarization_enabled {
         return Err("Speaker diarization is turned off in Settings.".to_string());
     }
@@ -536,6 +547,7 @@ pub fn diarize_meeting_segments(
         .arg(&wav_16k)
         .args(["--model", &readiness.model_path, "--segments"])
         .arg(&segs_json)
+        .args(["--speakers", &count.to_string()])
         .args([
             "--threshold",
             &format!("{:.3}", pro_cfg.diarization_threshold),

@@ -33,7 +33,30 @@ def synthesize(root, name, first, second):
     return path
 
 
-def run(binary, model, tmp):
+
+def long_case(root):
+    """22:08 of sparse speech. Check the first, middle and final audio windows."""
+    import wave
+
+    cues = [
+        (0, "We decided to use the north port for all shipments. Sarah will send the shipping plan by Friday.", "sarah", "friday"),
+        (665, "We reviewed the bridge inspection. David will send the inspection report by Wednesday.", "david", "wednesday"),
+        (1319, "We approved the new budget. Emma will send the budget to the team by Monday.", "emma", "monday"),
+    ]
+    wav = root / "timed.wav"
+    voice = root / "voice.aiff"
+    with wave.open(str(wav), "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        for at, line, _, _ in cues:
+            subprocess.run(["say", "-v", "Samantha", "-r", "152", "-o", voice, line], check=True)
+            pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-i", voice, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"])
+            output.writeframes(bytes((at * 16000 - output.tell()) * 2))
+            output.writeframes(pcm)
+        output.writeframes(bytes((1328 * 16000 - output.tell()) * 2))
+    return wav, cues
+
+
+def run(binary, model, tmp, timed=False):
     proc = subprocess.Popen([binary.resolve(), "--ipc-stdio"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True, env=dict(os.environ, MEETNOTE_DATA_DIR=str(tmp)))
 
@@ -48,6 +71,17 @@ def run(binary, model, tmp):
     try:
         call("update_transcription", provider="Local Whisper", model=model)
         call("update_summary_config", provider="Built-in AI", model="Qwen2.5-1.5B-Instruct-Q4_K_M.gguf")
+        if timed:
+            wav, cues = long_case(tmp)
+            meeting = call("import_audio_file", path=str(wav))
+            summary = call("generate_summary", meeting_id=meeting["id"], template_id="standard_meeting")["summary"]
+            failed |= abs(meeting["duration_seconds"] - 1328) > 0.1 or summary["is_deterministic_local"]
+            for at, _, owner, due in cues:
+                heard = any(abs(s["audio_start_time"] - at) < 10 and owner in s["text"].lower() for s in meeting["segments"])
+                assigned = any(owner in row and due in row and row.startswith("|") for row in summary["markdown"].lower().splitlines())
+                print(at, owner, due, "transcript", heard, "action", assigned, flush=True)
+                failed |= not (heard and assigned)
+            return int(failed)
         for name, first, second, facts in CASES:
             path = synthesize(tmp, name, first, second)
             start = time.monotonic()
@@ -80,6 +114,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
     parser.add_argument("--model", default="ggml-base.en.bin")
+    parser.add_argument("--timed", action="store_true", help="Run a 22:08 sparse audio test instead of short clips")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        raise SystemExit(run(args.binary, args.model, Path(directory)))
+        raise SystemExit(run(args.binary, args.model, Path(directory), args.timed))

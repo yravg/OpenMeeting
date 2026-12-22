@@ -103,6 +103,22 @@ pub fn compute_pill_origin(
 /// Polls running applications via `NSWorkspace.sharedWorkspace().runningApplications` on macOS.
 #[cfg(target_os = "macos")]
 pub fn poll_running_bundle_ids() -> Result<Vec<String>, String> {
+    if let Ok(path) = std::env::current_exe() {
+        let helper = path.with_file_name("meeting_alert");
+        if helper.is_file() {
+            let output = std::process::Command::new(helper)
+                .arg("--active")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err("Unable to check active microphone clients".into());
+            }
+            return Ok(String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect());
+        }
+    }
     use objc2_app_kit::NSWorkspace;
     let workspace = NSWorkspace::sharedWorkspace();
     let apps = workspace.runningApplications();

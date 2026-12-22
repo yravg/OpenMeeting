@@ -61,6 +61,10 @@ impl TeamsCapture {
         }
     }
 
+    pub fn interrupted(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
     pub fn begin(&mut self) -> Result<(), String> {
         self.child
             .stdin
@@ -165,6 +169,83 @@ fn mix(wav: &Path, raw: &Path) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(true)
 }
 
+/// Decode both channels before mixdown. Keep the original microphone WAV and
+/// Teams sidecar intact until the playback mix has been finalized.
+pub fn decode_tracks(
+    wav: &Path,
+    dir: &Path,
+    cfg: &crate::models::TranscriptionConfig,
+) -> Result<(crate::audio::TranscriptionReport, Vec<bool>), String> {
+    let raw = wav.with_extension("teams.pcm");
+    let remote = raw.with_extension("wav");
+    let mut input = BufReader::new(File::open(raw).map_err(|e| e.to_string())?);
+    let len = input.get_ref().metadata().map_err(|e| e.to_string())?.len();
+    let mut opts = File::options();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let output = opts.open(&remote).map_err(|e| e.to_string())?;
+    let result = (|| -> Result<_, String> {
+        let mut writer = hound::WavWriter::new(
+            std::io::BufWriter::new(output),
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let mut signal = 0usize;
+        for _ in 0..len / 2 {
+            let mut pair = [0; 2];
+            input.read_exact(&mut pair).map_err(|e| e.to_string())?;
+            let sample = i16::from_le_bytes(pair);
+            signal += usize::from(sample.unsigned_abs() > 32);
+            writer.write_sample(sample).map_err(|e| e.to_string())?;
+        }
+        writer.finalize().map_err(|e| e.to_string())?;
+        if signal < 160 {
+            return Err("No Teams signal".into());
+        }
+        let decode = |path: &Path| {
+            crate::whisper::transcribe_with_local_whisper(
+                path,
+                dir,
+                &cfg.whisper_binary_path,
+                &cfg.whisper_models_dir,
+                &cfg.model,
+                &cfg.language,
+            )
+        };
+        let mut mic = decode(wav)?;
+        let guest = decode(&remote)?;
+        let counts = (mic.chunks.len(), guest.chunks.len());
+        let mut rows: Vec<_> = mic
+            .chunks
+            .into_iter()
+            .map(|c| (c, false))
+            .chain(guest.chunks.into_iter().map(|c| (c, true)))
+            .collect();
+        rows.sort_by(|a, b| a.0.start_sec.total_cmp(&b.0.start_sec));
+        let (chunks, sources) = rows.into_iter().unzip();
+        mic.chunks = chunks;
+        mic.engine_note = format!(
+            "Separate local transcripts · Microphone {} segments · Teams {} segments",
+            counts.0, counts.1
+        );
+        if counts.0 == 0 || counts.1 == 0 {
+            mic.engine_note.push_str(". Speech missing from one or both sources. Check playback before relying on the summary.");
+        }
+        Ok((mic, sources))
+    })();
+    let _ = fs::remove_file(remote);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +274,113 @@ mod tests {
         assert!((samples[0] - 8192).abs() <= 1);
         assert!((samples[160] - 20192).abs() <= 1);
         assert_eq!(samples[479], 12000);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires macOS voices, ffmpeg, Whisper and local Qwen models"]
+fn dual_source_summary_benchmark() {
+    use crate::{audio::*, engine::format_duration, models::*};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let synth = |voice: &str, text: &str| {
+        let p = dir.join(format!("{voice}.aiff"));
+        assert!(Command::new("/usr/bin/say")
+            .arg("-v")
+            .arg(voice)
+            .arg("-o")
+            .arg(&p)
+            .arg(text)
+            .status()
+            .unwrap()
+            .success());
+        decode_pcm_16k_mono(&p).unwrap()
+    };
+    let mic=synth("Samantha","We decided to use the north port for the new equipment. Sarah will send the shipping plan by Friday.");
+    let guest = synth(
+        "Daniel",
+        "The inspection is complete. David will send the inspection report by Wednesday.",
+    );
+    let wav = dir.join("dual.wav");
+    write_pcm16_wav(&wav, &mic, 16000).unwrap();
+    let raw = wav.with_extension("teams.pcm");
+    let mut bytes = vec![0u8; 32000 * 3];
+    bytes.extend(
+        guest
+            .iter()
+            .flat_map(|v| ((*v * 32767.) as i16).to_le_bytes()),
+    );
+    fs::write(&raw, bytes).unwrap();
+    let mut data = AppData::default_with_recordings_dir(String::new());
+    data.transcription.model = "ggml-large-v3-turbo.bin".into();
+    data.summary.model = "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf".into();
+    let (report, remote) = decode_tracks(&wav, dir, &data.transcription).unwrap();
+    assert!(report
+        .chunks
+        .iter()
+        .zip(&remote)
+        .any(|(c, guest)| *guest && c.start_sec >= 2.79));
+    assert!(mix(&wav, &raw).unwrap());
+    let playback = decode_pcm_16k_mono(&wav).unwrap();
+    assert_eq!(playback.len(), mic.len().max(48000 + guest.len()));
+    for i in 0..playback.len() {
+        let expected = (mic.get(i).copied().unwrap_or(0.)
+            + i.checked_sub(48000)
+                .and_then(|j| guest.get(j))
+                .copied()
+                .unwrap_or(0.))
+            / 2.;
+        assert!((playback[i] - expected).abs() < 0.0002);
+    }
+    let m = &mut data.meetings[0];
+    m.title = "Logistics meeting".into();
+    m.summary = None;
+    m.audio_path = Some(wav.display().to_string());
+    m.segments = report
+        .chunks
+        .iter()
+        .enumerate()
+        .map(|(i, row)| TranscriptSegment {
+            id: i as u64 + 1,
+            timestamp: format_duration(row.start_sec),
+            audio_start_time: row.start_sec,
+            audio_end_time: row.end_sec,
+            speaker_key: format!("SPEAKER_0{}", remote[i] as u8),
+            speaker_name: if remote[i] { "Guest" } else { "You" }.into(),
+            text: row.text.clone(),
+            confidence: row.confidence,
+            hand_edited_speaker: false,
+        })
+        .collect();
+    let transcript = |speaker: &str| {
+        m.segments
+            .iter()
+            .filter(|s| s.speaker_name == speaker)
+            .map(|s| s.text.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    println!("Mic {}\nTeams {}", transcript("You"), transcript("Guest"));
+    for word in ["sarah", "friday", "north"] {
+        assert!(transcript("You").contains(word));
+    }
+    for word in ["david", "wednesday", "inspection"] {
+        assert!(transcript("Guest").contains(word));
+    }
+    let template = data
+        .templates
+        .iter()
+        .find(|t| t.id == "standard_meeting")
+        .unwrap();
+    let result = crate::llm::generate_local_llm_summary(m, template, &data.summary, None).unwrap();
+    println!("{}", result.markdown);
+    assert!(!result.is_deterministic_local);
+    for (owner, deadline) in [("sarah", "friday"), ("david", "wednesday")] {
+        assert!(result
+            .markdown
+            .to_lowercase()
+            .lines()
+            .any(|l| l.starts_with('|') && l.contains(owner) && l.contains(deadline)));
     }
 }

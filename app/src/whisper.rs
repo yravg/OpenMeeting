@@ -1,6 +1,5 @@
 use crate::audio::{
-    decode_pcm_16k_mono, find_binary, probe_audio_metadata, write_pcm16_wav, TranscribedChunk,
-    TranscriptionReport,
+    decode_pcm_16k_mono, find_binary, write_pcm16_wav, TranscribedChunk, TranscriptionReport,
 };
 use crate::engine::sanitized_helper_command;
 use crate::models::{InstalledModelInfo, WhisperReadiness, VAD_SAMPLE_RATE_DEFAULT};
@@ -329,42 +328,34 @@ pub fn transcribe_with_local_whisper(
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir failed: {e}"))?;
 
     let wav_16k = prepare_16k_mono_wav(input_audio, &work_dir);
-    let total_dur = probe_audio_metadata(&wav_16k)
-        .ok()
-        .and_then(|m| m.duration_seconds)
-        .unwrap_or(0.0);
-
-    let chunk_spans = if total_dur > DEFAULT_WHISPER_CHUNK_SECS {
-        plan_audio_chunks(total_dur, DEFAULT_WHISPER_CHUNK_SECS)
-    } else {
-        vec![(0.0, total_dur.max(0.1))]
-    };
-
     let lang_arg = whisper_lang_code(language);
     let bin_path = Path::new(binary_path);
     let bin_dir = bin_path.parent().unwrap_or_else(|| Path::new("."));
     let model_path = Path::new(models_dir).join(model_name);
 
-    let all_samples = if chunk_spans.len() > 1 {
-        decode_pcm_16k_mono(&wav_16k).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
+    let all_samples = decode_pcm_16k_mono(&wav_16k).map_err(|e| {
+        let _ = fs::remove_dir_all(&work_dir);
+        format!("Cannot decode full recording: {e}")
+    })?;
+    let rate = VAD_SAMPLE_RATE_DEFAULT as f64;
+    let chunk_spans =
+        plan_audio_chunks(all_samples.len() as f64 / rate, DEFAULT_WHISPER_CHUNK_SECS);
     let mut all_chunks: Vec<TranscribedChunk> = Vec::new();
     for (idx, (start, end)) in chunk_spans.iter().enumerate() {
-        let chunk_wav = if chunk_spans.len() == 1 {
-            wav_16k.clone()
-        } else {
-            let p = work_dir.join(format!("chunk_{idx}.wav"));
-            let s_i = (*start * VAD_SAMPLE_RATE_DEFAULT as f64) as usize;
-            let e_i = ((*end * VAD_SAMPLE_RATE_DEFAULT as f64) as usize).min(all_samples.len());
-            if s_i >= e_i {
-                continue;
-            }
-            write_pcm16_wav(&p, &all_samples[s_i..e_i], VAD_SAMPLE_RATE_DEFAULT)?;
-            p
+        let begin = (*start * rate).round() as usize;
+        let finish = ((*end * rate).round() as usize).min(all_samples.len());
+        let samples = &all_samples[begin..finish];
+        // Keep quiet speech. Only skip digital silence, and preserve 200 ms
+        // on either side so timestamps remain aligned to the original WAV.
+        let Some(first) = samples.iter().position(|v| v.abs() > 0.0001) else {
+            continue;
         };
+        let last = samples.iter().rposition(|v| v.abs() > 0.0001).unwrap();
+        let first = first.saturating_sub(3200);
+        let last = (last + 3201).min(samples.len());
+        let offset = (begin + first) as f64 / rate;
+        let chunk_wav = work_dir.join("chunk.wav");
+        write_pcm16_wav(&chunk_wav, &samples[first..last], VAD_SAMPLE_RATE_DEFAULT)?;
 
         let out_prefix = work_dir.join(format!("out_{idx}"));
         let out_json_path = work_dir.join(format!("out_{idx}.json"));
@@ -405,7 +396,8 @@ pub fn transcribe_with_local_whisper(
                 out_json_path.display()
             )
         })?;
-        let mut parsed = parse_whisper_json(&json_bytes, *start)?;
+        let mut parsed = parse_whisper_json(&json_bytes, offset)?;
+        let total_dur = (begin + last) as f64 / rate;
         if total_dur > 0.0 {
             for seg in &mut parsed {
                 seg.start_sec = seg.start_sec.clamp(0.0, total_dur);

@@ -1108,7 +1108,7 @@ pub fn check_model_readiness(whisper_models_dir: &Path) -> Vec<ModelReadiness> {
 
 // CoreAudio can block indefinitely while a Bluetooth device changes state.
 // Never wait for it when building an IPC response. Keep one scan in flight.
-fn cached_audio_devices() -> Option<(Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>)> {
+fn cached_audio_devices(refresh: bool) -> Option<(Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>)> {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
@@ -1121,6 +1121,10 @@ fn cached_audio_devices() -> Option<(Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>)
     static CACHE: OnceLock<Mutex<Scan>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let mut scan = cache.lock().ok()?;
+    if refresh {
+        scan.completed = None;
+        scan.devices = None;
+    }
     if !scan.pending
         && scan
             .completed
@@ -1139,8 +1143,12 @@ fn cached_audio_devices() -> Option<(Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>)
     scan.devices.clone()
 }
 
+pub fn refresh_audio_devices() {
+    let _ = cached_audio_devices(true);
+}
+
 pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCapability {
-    let devices = cached_audio_devices();
+    let devices = cached_audio_devices(false);
     let scanning = devices.is_none();
     let (mic_device_details, output_device_details) = devices.unwrap_or_default();
     let mic_devices: Vec<String> = mic_device_details.iter().map(|d| d.name.clone()).collect();
@@ -1148,7 +1156,9 @@ pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCap
         .iter()
         .map(|d| d.name.clone())
         .collect();
-    let has_mic = !mic_devices.is_empty();
+    let has_mic = mic_devices
+        .iter()
+        .any(|name| name != "Microsoft Teams Audio");
     let active_desc = active_mic_device
         .as_deref()
         .map(|d| format!(" Active capture device: {d}."))
@@ -1164,7 +1174,7 @@ pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCap
             "Checking audio devices in the background. You can still use saved meetings.".into()
         } else if has_mic {
             format!(
-                "Native cpal microphone capture (16 kHz mono WAV), Local Whisper transcription, WeSpeaker ONNX diarization, and Local GGUF LLM summaries are ready.{active_desc} Use Record Teams + Mic on macOS to include Microsoft Teams desktop audio."
+                "Microphone detected.{active_desc} Choose Record Teams + Mic for both sources. Check for a signal from each side before continuing."
             )
         } else {
             "No cpal microphone input device detected on this host. Connect an audio input or grant Microphone permission in System Settings > Privacy & Security > Microphone.".into()
