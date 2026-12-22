@@ -292,8 +292,8 @@ fn prepare_16k_mono_wav(input: &Path, work_dir: &Path) -> PathBuf {
                 &input.to_string_lossy(),
                 "-ac",
                 "1",
-                "-ar",
-                "16000",
+                "-af",
+                crate::audio::PLAYBACK_RESAMPLE,
                 "-c:a",
                 "pcm_s16le",
                 &out_wav.to_string_lossy(),
@@ -372,7 +372,8 @@ pub fn transcribe_with_local_whisper(
                 "-ojf",
                 "-of",
                 &out_prefix.to_string_lossy(),
-                "-nt",
+                // Keep segment timestamps for captions, source interleaving and citations.
+                "-np",
             ])
             .output()
             .map_err(|e| {
@@ -457,4 +458,37 @@ pub fn download_ggml_model(models_dir: &Path, model_name: &str) -> Result<(PathB
 
     fs::rename(&tmp, &dest).map_err(|e| format!("Failed to install downloaded model: {e}"))?;
     Ok((dest, size))
+}
+
+#[cfg(test)]
+#[test]
+fn compressed_import_follows_playback_timestamps() {
+    let Some(ffmpeg) = find_binary("ffmpeg") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("drift.mp4");
+    // Ten seconds of samples with a 9.5 second playback timeline.
+    assert!(sanitized_helper_command(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=16000:duration=10",
+            "-af",
+            "asetpts=0.95*PTS",
+        ])
+        .arg(&input)
+        .status()
+        .unwrap()
+        .success());
+    let wav = prepare_16k_mono_wav(&input, root.path());
+    assert_ne!(wav, input);
+    for track in [&input, &wav] {
+        let pcm = decode_pcm_16k_mono(track).unwrap();
+        let duration = pcm.len() as f64 / 16000.;
+        assert!((duration - 9.5).abs() < 0.15, "decoded {duration}s");
+    }
 }

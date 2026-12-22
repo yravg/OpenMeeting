@@ -384,3 +384,81 @@ fn dual_source_summary_benchmark() {
             .any(|l| l.starts_with('|') && l.contains(owner) && l.contains(deadline)));
     }
 }
+
+/// Replay saved tracks without launching capture helpers or writing to the source folder.
+#[cfg(test)]
+#[test]
+#[ignore = "requires OPENMEETING_REPLAY_DIR, ffmpeg and local Whisper"]
+fn replay_saved_tracks() {
+    let source = PathBuf::from(std::env::var_os("OPENMEETING_REPLAY_DIR").unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let wav = root.path().join("local.wav");
+    let raw = wav.with_extension("teams.pcm");
+    for (file, dest, format) in [
+        ("audio_mic_post_aec.mp4", &wav, "wav"),
+        ("audio_system.mp4", &raw, "s16le"),
+    ] {
+        assert!(Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(source.join(file))
+            .args([
+                "-vn",
+                "-af",
+                crate::audio::PLAYBACK_RESAMPLE,
+                "-ac",
+                "1",
+                "-f",
+                format
+            ])
+            .arg(dest)
+            .status()
+            .unwrap()
+            .success());
+        let seconds = crate::audio::probe_audio_metadata(&source.join(file))
+            .unwrap()
+            .duration_seconds
+            .unwrap();
+        let samples = if format == "wav" {
+            u64::from(hound::WavReader::open(dest).unwrap().len())
+        } else {
+            fs::metadata(dest).unwrap().len() / 2
+        };
+        let drift = samples as f64 / 16000. - seconds;
+        println!("{file}: {seconds:.3}s, decoded drift {drift:.3}s");
+        assert!(drift.abs() < 0.15);
+    }
+    let mut cfg = crate::models::AppData::default_with_recordings_dir(String::new()).transcription;
+    cfg.model = std::env::var("OPENMEETING_REPLAY_MODEL").unwrap_or("ggml-base.en.bin".into());
+    let expected = u64::from(hound::WavReader::open(&wav).unwrap().len())
+        .max(fs::metadata(&raw).unwrap().len() / 2);
+    let (report, sources) = decode_tracks(&wav, root.path(), &cfg).unwrap();
+    assert_eq!(report.chunks.len(), sources.len());
+    assert!(report
+        .chunks
+        .windows(2)
+        .all(|w| w[0].start_sec <= w[1].start_sec));
+    let duration = expected as f64 / 16000.;
+    let mut counts = [[0; 3]; 2];
+    let mut covered = [false; 3];
+    for (row, remote) in report.chunks.iter().zip(sources) {
+        assert!(0. <= row.start_sec && row.start_sec <= row.end_sec && row.end_sec <= duration);
+        if !row.text.trim().is_empty() {
+            for (i, seen) in covered.iter_mut().enumerate() {
+                *seen |= row.start_sec < duration * (i + 1) as f64 / 3.
+                    && row.end_sec > duration * i as f64 / 3.;
+            }
+            counts[remote as usize][((row.start_sec * 3. / duration) as usize).min(2)] += 1;
+        }
+    }
+    println!(
+        "{duration:.2}s, segments by third, local {:?}, remote {:?}",
+        counts[0], counts[1]
+    );
+    assert!(counts.iter().all(|track| track.iter().sum::<usize>() > 0));
+    assert!(covered.into_iter().all(|seen| seen));
+    assert!(mix(&wav, &raw).unwrap());
+    assert_eq!(
+        u64::from(hound::WavReader::open(wav).unwrap().len()),
+        expected
+    );
+}

@@ -100,7 +100,7 @@ pub fn compute_pill_origin(
     (x, y)
 }
 
-/// Polls running applications via `NSWorkspace.sharedWorkspace().runningApplications` on macOS.
+/// Only active input clients qualify. An open app alone cannot authorize capture.
 #[cfg(target_os = "macos")]
 pub fn poll_running_bundle_ids() -> Result<Vec<String>, String> {
     if let Ok(path) = std::env::current_exe() {
@@ -119,19 +119,7 @@ pub fn poll_running_bundle_ids() -> Result<Vec<String>, String> {
                 .collect());
         }
     }
-    use objc2_app_kit::NSWorkspace;
-    let workspace = NSWorkspace::sharedWorkspace();
-    let apps = workspace.runningApplications();
-    let mut ids = Vec::new();
-    for app in apps.iter() {
-        if let Some(bid) = app.bundleIdentifier() {
-            let s = bid.to_string();
-            if !s.is_empty() {
-                ids.push(s);
-            }
-        }
-    }
-    Ok(ids)
+    Err("Meeting detection requires the packaged OpenMeeting app".into())
 }
 
 #[cfg(not(target_os = "macos"))]

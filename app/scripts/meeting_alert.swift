@@ -97,10 +97,8 @@ func activeInputs() {
 let args=CommandLine.arguments
 if args.count==2 && args[1]=="--active" {
     if #available(macOS 14.2, *) {activeInputs();exit(0)}
-    for app in NSWorkspace.shared.runningApplications {
-        if let id=app.bundleIdentifier { print(id) }
-    }
-    exit(0)
+    // Older systems cannot distinguish an idle app from a meeting.
+    exit(2)
 }
 guard args.count==3,let seconds=Int(args[2]) else {exit(2)}
 MainActor.assumeIsolated {

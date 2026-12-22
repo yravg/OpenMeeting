@@ -464,13 +464,23 @@ impl AppController {
             Err(_) => None,
         };
         self.close_alert();
+        self.resolve_alert(code, poll_running_bundle_ids);
+    }
+
+    fn resolve_alert(
+        &mut self,
+        code: Option<i32>,
+        poll: impl FnOnce() -> Result<Vec<String>, String>,
+    ) {
+        self.detection_state.pending_start_seconds = None;
+        self.detected_since = None;
         let start =
             code == Some(0) || (code == Some(11) && self.data.recordings.auto_record_start_enabled);
         if !start {
             self.suppress_auto_start();
             return;
         }
-        let Ok(ids) = poll_running_bundle_ids() else {
+        let Ok(ids) = poll() else {
             self.suppress_auto_start();
             return;
         };
@@ -482,7 +492,6 @@ impl AppController {
                 Local::now().format("%b %d, %H:%M")
             );
             let teams = found.bundle_id.starts_with("com.microsoft.teams");
-            self.detection_state.pending_start_seconds = None;
             if let Err(e) = self.start_recording_internal(Some(title), true, teams) {
                 self.suppress_auto_start();
                 self.alert_error = Some(e);
@@ -659,6 +668,8 @@ impl AppController {
                                 cmd: "stop_recording".into(),
                                 payload: serde_json::json!({}),
                             });
+                            // This stop followed a confirmed absence, so a new call may start.
+                            self.auto_start_blocked = false;
                             self.absent_since = None;
                             self.detection_state.pending_end_seconds = None;
                             self.detection_state.status_message =
@@ -685,6 +696,13 @@ impl AppController {
                 }
             }
             Err(e) => {
+                // Require continuous evidence across each countdown.
+                self.close_alert();
+                self.detected_since = None;
+                self.absent_since = None;
+                self.detection_state.pending_start_seconds = None;
+                self.detection_state.pending_end_seconds = None;
+                self.detection_state.detected_apps.clear();
                 self.detection_state.running = false;
                 self.detection_state.status_message =
                     format!("Automatic meeting detection unavailable: {e}");
@@ -967,8 +985,8 @@ impl AppController {
                 let Some(recorder) = self.live_recorder.take() else {
                     return self.err_resp(id, "No active recording to stop");
                 };
-                // The automatic stop runs only after a confirmed empty poll.
-                if self.data.pro.meeting_detection_enabled && self.absent_since.is_none() {
+                // Manual Stop also wins during a temporary loss of input.
+                if self.data.pro.meeting_detection_enabled {
                     self.suppress_auto_start();
                 }
                 let mid = self.recording_meeting_id.take();
@@ -2967,6 +2985,84 @@ mod recording_tests {
             payload: serde_json::json!({"meeting_id":mid, "use_deterministic_fallback":true}),
         });
         assert!(response.error.unwrap().contains("No transcript"));
+    }
+
+    #[test]
+    fn unattended_lifecycle_with_silent_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctrl = AppController::new(tmp.path().to_owned());
+        ctrl.data.general.notifications_enabled = false;
+        ctrl.data.general.recordings_location = tmp.path().display().to_string();
+        ctrl.data.pro.meeting_detection_enabled = true;
+        ctrl.data.recordings.default_mic_device = "fixture:silent-wav".into();
+        ctrl.data.recordings.ignored_apps.clear();
+        ctrl.data.recordings.auto_record_start_enabled = true;
+        ctrl.data.recordings.auto_record_end_enabled = true;
+        ctrl.data.summary.auto_summary = false;
+        let active = || Ok(vec!["us.zoom.xos".into()]);
+        let idle = || Ok(vec![]);
+        let elapsed = || Some(Instant::now() - std::time::Duration::from_secs(61));
+        let request = |cmd: &str, paused| IpcRequest {
+            id: 1,
+            cmd: cmd.into(),
+            payload: serde_json::json!({"paused": paused}),
+        };
+        ctrl.process_detection(idle(), 1, 3, 60);
+        ctrl.process_detection(active(), 1, 3, 60);
+        ctrl.detected_since = elapsed();
+        ctrl.process_detection(Err("offline".into()), 1, 3, 60);
+        ctrl.process_detection(active(), 1, 3, 60);
+        assert_eq!(ctrl.detection_state.pending_start_seconds, Some(3));
+        assert!(ctrl.live_recorder.is_none());
+        ctrl.detected_since = elapsed();
+        ctrl.process_detection(active(), 1, 3, 60);
+        assert_eq!(ctrl.detection_state.auto_started_count, 1);
+        for paused in [true, false] {
+            assert!(ctrl.handle_request(request("pause_recording", paused)).ok);
+            assert_eq!(
+                ctrl.live_recorder
+                    .as_ref()
+                    .unwrap()
+                    .paused
+                    .load(Ordering::SeqCst),
+                paused
+            );
+        }
+        ctrl.process_detection(idle(), 1, 3, 60);
+        assert_eq!(ctrl.detection_state.pending_end_seconds, Some(60));
+        ctrl.process_detection(active(), 1, 3, 60);
+        assert!(ctrl.absent_since.is_none());
+        ctrl.process_detection(idle(), 1, 3, 60);
+        assert!(ctrl.handle_request(request("stop_recording", false)).ok);
+        ctrl.process_detection(active(), 1, 3, 60);
+        assert!(ctrl.detected_since.is_none());
+        ctrl.process_detection(idle(), 1, 3, 60);
+        ctrl.process_detection(active(), 1, 3, 60);
+        ctrl.alert_bundle = "us.zoom.xos".into();
+        ctrl.resolve_alert(Some(10), || panic!("dismissal should not poll"));
+        ctrl.process_detection(active(), 1, 3, 60);
+        assert!(ctrl.auto_start_blocked);
+        ctrl.process_detection(idle(), 1, 3, 60);
+        ctrl.process_detection(active(), 1, 3, 60);
+        ctrl.resolve_alert(Some(11), idle);
+        assert!(ctrl.live_recorder.is_none());
+        assert!(ctrl.detection_state.pending_start_seconds.is_none());
+        ctrl.process_detection(active(), 1, 3, 60);
+        ctrl.resolve_alert(Some(11), active);
+        assert_eq!(ctrl.detection_state.auto_started_count, 2);
+        ctrl.process_detection(idle(), 1, 3, 60);
+        ctrl.absent_since = elapsed();
+        ctrl.process_detection(idle(), 1, 3, 60);
+        assert!(ctrl.live_recorder.is_none());
+        assert!(!ctrl.auto_start_blocked);
+        assert_eq!(ctrl.data.meetings[0].status, MeetingStatus::Completed);
+        ctrl.data.recordings.auto_record_start_enabled = false;
+        ctrl.resolve_alert(Some(11), || panic!("auto-start disabled"));
+        assert!(ctrl.live_recorder.is_none());
+        ctrl.process_detection(idle(), 1, 3, 60);
+        ctrl.resolve_alert(Some(0), active);
+        assert!(ctrl.live_recorder.is_some());
+        assert!(ctrl.handle_request(request("stop_recording", false)).ok);
     }
 
     #[test]

@@ -210,6 +210,10 @@ pub fn probe_audio_metadata(path: &Path) -> Result<AudioMetadata, String> {
     Ok(meta)
 }
 
+// Compressed meeting tracks can have overlapping packet timestamps. Keep
+// the decoded sample clock aligned with playback across long recordings.
+pub const PLAYBACK_RESAMPLE: &str = "aresample=16000:async=1000:first_pts=0";
+
 /// Decodes an audio file into 16 kHz mono normalized `f32` samples using `ffmpeg` (or `hound` for WAV).
 pub fn decode_pcm_16k_mono(path: &Path) -> Result<Vec<f32>, String> {
     if let Some(ffmpeg) = find_binary("ffmpeg") {
@@ -221,8 +225,8 @@ pub fn decode_pcm_16k_mono(path: &Path) -> Result<Vec<f32>, String> {
                 &path.to_string_lossy(),
                 "-ac",
                 "1",
-                "-ar",
-                "16000",
+                "-af",
+                crate::audio::PLAYBACK_RESAMPLE,
                 "-f",
                 "f32le",
                 "pipe:1",
@@ -662,7 +666,7 @@ pub fn write_pcm16_wav(path: &Path, samples: &[f32], sample_rate: u32) -> Result
 
 /// Real `cpal` native microphone recorder writing 16 kHz mono WAV + live RMS level atomic.
 pub struct LiveMicRecorder {
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
     writer: Arc<Mutex<Option<hound::WavWriter<std::io::BufWriter<File>>>>>,
     pub output_path: PathBuf,
     pub active_device_name: String,
@@ -678,6 +682,22 @@ impl LiveMicRecorder {
         output_path: PathBuf,
         preferred_device_name: Option<&str>,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        if preferred_device_name == Some("fixture:silent-wav") {
+            fs::create_dir_all(output_path.parent().unwrap()).unwrap();
+            write_pcm16_wav(&output_path, &[0.; 16000], 16000)?;
+            return Ok(Self {
+                _stream: None,
+                writer: Default::default(),
+                output_path,
+                active_device_name: "Silent fixture".into(),
+                level_bits: Default::default(),
+                sample_count: Arc::new(AtomicU32::new(16000)),
+                paused: Default::default(),
+                has_signal: Default::default(),
+                active: Arc::new(AtomicBool::new(true)),
+            });
+        }
         let host = cpal::default_host();
         let requested = preferred_device_name
             .map(str::trim)
@@ -838,7 +858,7 @@ impl LiveMicRecorder {
         })?;
 
         Ok(Self {
-            _stream: stream,
+            _stream: Some(stream),
             writer,
             output_path,
             active_device_name,
