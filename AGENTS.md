@@ -9,3 +9,7 @@ Validate with `cargo test -- --test-threads=1` and `cargo build && node --test t
 Keep recordings, transcripts, settings, keys, models and bundles out of Git.
 Preserve existing edits, keep summaries grounded in transcripts and respect manual Stop.
 Update this file and the handoff and push the working branch before passing work on.
+
+Teams capture needs the packaged macOS app. Test with synthetic fixtures first.
+Live Teams and microphone permissions are still unverified. Never join or capture an ongoing call for testing.
+See the handoff for local benchmarks and build commands.
