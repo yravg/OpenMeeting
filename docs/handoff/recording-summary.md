@@ -1,9 +1,12 @@
 # Recording and summary recovery
 
-> Continue in yravg/OpenMeeting on codex/recording-summary. Read AGENTS.md and docs/handoff/recording-summary.md, then app/scripts/{teams_audio,meeting_alert}.swift, app/src/{teams,ipc,audio,llm}.rs and app/web/index.html. Next verify detection, dismissal and Stop in an isolated packaged profile with a consenting Teams test partner. Check simultaneous voices and reconnect. Run the serial Rust tests, DOM tests and three benchmark commands below. Preserve independent edits on main and keep all personal data local.
+> Continue in yravg/OpenMeeting on codex/recording-summary. Read AGENTS.md and docs/handoff/recording-summary.md, then app/scripts/{teams_audio,meeting_alert}.swift, app/src/{teams,ipc,audio,llm}.rs and app/web/index.html. Start with the sandbox checks below. Next compare individual speaker attribution on a labeled offline fixture. Reserve live detection and Stop for a separately authorized packaged test with a consenting partner. Check simultaneous voices and reconnect. Run the serial Rust tests, DOM tests and three benchmark commands below. Preserve independent edits on main and keep all personal data local.
 
 | Status | Work | Evidence |
 | --- | --- | --- |
+| Part open | c166834 offline long meeting replay | Both tracks decoded in sync by total duration and mixed to 4,038.19 seconds. Live long capture and individual remote speaker accuracy remain open. |
+| Done | c166834, cd34c2c sandbox controller lifecycle and timing fixes | 50 serial Rust tests, DOM, dual_source_summary_benchmark and two overlapping Meetrium clips passed. |
+| Part open | c166834 detector integration | Temporary binary with compiled helper reported running and idle. Without helper it reported unavailable. Zero starts in both cases. Auto-start remained off. |
 | Done | ee4b756 manual Stop suppresses app detection until meeting activity clears. New detection restarts the delay. | manual_stop_blocks_repeated_detection_until_apps_exit covers repeat polls, failures and reset. |
 | Done | ee4b756 resolves missing GGUF selections in the configured directory, increases local generation allowance, skips blank audio and re-transcribes empty meetings with Local Whisper. | Missing-model test, empty transcript guard and installed app IPC fixture produced a transcript and Qwen summary. |
 | Done | 4feac07 coalesces recording transitions and labels the sidebar action. 43f42e1 caches device probes off the UI thread. | Reopened one copy, verified idle, devices after the next IPC response and local transcription ready. |
@@ -15,7 +18,33 @@
 | Part open | 2a4b7c4 meeting notification | Native panel start, dismiss and countdown exit codes tested separately. Automatic capture lifecycle still needs a live test. |
 | Open | Full parity | Meetrium reference 7b21cbd informed app audio, captions and SRT/VTT. Other product workflows including translation overlay remain separate. No Meetily hosted service, vendor licensing or equivalent Parakeet runtime verified. |
 
-## Next step
+## Sandbox replay
+
+From app run the following checks individually. The last command needs a local Meetily recording directory with audio_mic_post_aec.mp4 and audio_system.mp4. Restore those tracks from the original local recording folder if needed. The test uses temporary files and prints aggregate diagnostics only. Do not commit media or private transcript data.
+
+```sh
+cargo test unattended_lifecycle_with_silent_input
+cargo test compressed_import_follows_playback_timestamps
+OPENMEETING_REPLAY_DIR="$(echo ~/Movies/meetily-recordings/Meeting\ 22_12_26_14_58*)" cargo test replay_saved_tracks -- --ignored --nocapture
+```
+
+To repeat the public speech check with Meetrium checked out alongside OpenMeeting, run from app and point clips at its test/samples/cc0 folder if the worktree is elsewhere.
+
+```sh
+clips="$HOME/Developer/github/yravg/Meetrium/test/samples/cc0"
+fixture=$(mktemp -d)
+ffmpeg -v error -i "$clips/en-1.mp3" "$fixture/audio_mic_post_aec.mp4"
+ffmpeg -v error -i "$clips/en-2.mp3" -af adelay=8000:all=1 -c:a alac "$fixture/audio_system.mp4"
+OPENMEETING_REPLAY_DIR="$fixture" cargo test replay_saved_tracks -- --ignored --nocapture
+```
+
+December 22 private replay with ggml-base.en.bin took 200 seconds. Straight PCM conversion stretched the 4,038.064 second microphone track by 10.72 seconds. Timestamp-aware resampling brought both decoded durations within 1 ms of their container durations. Segment starts by third were 85/90/33 local and 201/173/157 system. The test checked sorted timestamps, bounds, coverage and mix length. Meetily had 712 rows and 10 detected speaker IDs. Different segmentation makes counts unsuitable as an accuracy score. No word alignment, speaker identity check or hosted request was performed.
+
+The Meetrium fixture produced five local and four remote segments over 28 seconds with base.en. The previous Whisper no-timestamps flag produced only one block per source. Keep the original single-utterance mode up to five seconds because segment decoding misheard the existing short speech fixture. The Meetrium sample-library suite passed nine tests. For AAC encoding of delayed silence the local ffmpeg stalled, so use ALAC for the delayed fixture as shown.
+
+The silent test drives the controller with simulated Zoom activity, alert responses and a fixture WAV. It checks failed polling, dismissal, countdown, explicit start, pause, resume, a temporary dropout, manual Stop and automatic end. The compiled Swift helper returned no active clients on this Mac. A live microphone, actual OS permission transitions and the native Teams tap remain untested in this session. The installed app was left unchanged.
+
+## Live follow-up
 
 Use a disposable profile with auto-start enabled only for the test. Confirm that idle Teams does not trigger the panel, check Don't start yet, then stop microphone use and begin a separate test call. Check countdown, Start now, pause/resume, manual Stop with the call still open, then a fresh call after disconnect. Compare distinct overlapping phrases, labels and timestamps with a reference. Do not record bystanders. Keep manual start as the default recommendation.
 
