@@ -49,6 +49,9 @@ pub struct AppSnapshot {
     pub audio_server_port: u16,
     pub is_recording: bool,
     pub recording_meeting_id: Option<String>,
+    pub live_preview: crate::live::Preview,
+    pub paused: bool,
+    pub includes_teams: bool,
     pub recording_elapsed_seconds: f64,
     pub mic_level: f32,
     pub gateway_running: bool,
@@ -76,6 +79,8 @@ pub struct AppController {
     pub secrets: SecretsStore,
     pub active_job: Option<ActiveJobState>,
     pub audio_server: Option<LoopbackAudioServer>,
+    preview: Option<crate::live::Live>,
+    teams_capture: Option<crate::teams::TeamsCapture>,
     pub live_recorder: Option<LiveMicRecorder>,
     pub recording_meeting_id: Option<String>,
     pub gateway_handle: Option<GatewayHandle>,
@@ -98,6 +103,9 @@ pub struct AppController {
 impl AppController {
     pub fn new(data_dir: PathBuf) -> Self {
         let (mut data, secrets) = load_state_from_dir(&data_dir);
+        if expire_local_recordings(&mut data) {
+            let _ = save_state_to_dir(&data_dir, &data, &secrets);
+        }
         let audio_server = LoopbackAudioServer::start().ok();
         if let Some(ref srv) = audio_server {
             for m in &mut data.meetings {
@@ -123,6 +131,8 @@ impl AppController {
             secrets,
             active_job: None,
             audio_server,
+            preview: None,
+            teams_capture: None,
             live_recorder: None,
             recording_meeting_id: None,
             gateway_handle: None,
@@ -269,6 +279,16 @@ impl AppController {
             audio_server_port: self.audio_server.as_ref().map(|s| s.port).unwrap_or(0),
             is_recording: is_rec,
             recording_meeting_id: self.recording_meeting_id.clone(),
+            live_preview: self
+                .preview
+                .as_ref()
+                .and_then(|live| live.preview.lock().ok().map(|v| v.clone()))
+                .unwrap_or_default(),
+            paused: self
+                .live_recorder
+                .as_ref()
+                .is_some_and(|r| r.paused.load(Ordering::Relaxed)),
+            includes_teams: self.teams_capture.is_some(),
             recording_elapsed_seconds: elapsed,
             mic_level: level,
             gateway_running: self.gateway_handle.is_some(),
@@ -318,6 +338,7 @@ impl AppController {
         &mut self,
         title_override: Option<String>,
         auto_started: bool,
+        include_teams: bool,
     ) -> Result<(String, String), String> {
         if self.live_recorder.is_some() {
             return Err("Recording is already in progress".to_string());
@@ -327,10 +348,26 @@ impl AppController {
         let wav_path =
             PathBuf::from(&self.data.general.recordings_location).join(format!("{mid}.wav"));
         let preferred = self.data.recordings.default_mic_device.clone();
+        let mut teams = if include_teams {
+            Some(crate::teams::TeamsCapture::prepare(&wav_path)?)
+        } else {
+            None
+        };
         let recorder = LiveMicRecorder::start(wav_path.clone(), Some(&preferred))?;
-        let active_device = recorder.active_device_name.clone();
+        let mut active_device = recorder.active_device_name.clone();
+        if let Some(capture) = teams.as_mut() {
+            capture.begin()?;
+            active_device.push_str(" + Microsoft Teams");
+        }
+        self.preview = Some(crate::live::Live::start(
+            wav_path.clone(),
+            include_teams,
+            self.data_dir.clone(),
+            self.data.transcription.clone(),
+        ));
+        self.teams_capture = teams;
         let title =
-            title_override.unwrap_or_else(|| format!("Recording — {}", now.format("%b %d, %H:%M")));
+            title_override.unwrap_or_else(|| format!("New Meeting · {}", now.format("%-I:%M %p")));
         let m = Meeting {
             id: mid.clone(),
             title,
@@ -454,7 +491,7 @@ impl AppController {
                                 "{app_label} Meeting — {}",
                                 Local::now().format("%b %d, %H:%M")
                             );
-                            match self.start_recording_internal(Some(title), true) {
+                            match self.start_recording_internal(Some(title), true, false) {
                                 Ok((_, dev)) => {
                                     self.detection_state.pending_start_seconds = None;
                                     self.detection_state.status_message =
@@ -611,6 +648,14 @@ impl AppController {
     /// `--ipc-stdio` EOF, or explicit `request_shutdown` IPC): waits for any running job
     /// to finish, persists its final state durably to disk, and only then returns.
     pub fn request_shutdown_and_drain(&mut self) {
+        if self.live_recorder.is_some() {
+            self.shutdown_requested.store(true, Ordering::SeqCst);
+            self.handle_request(IpcRequest {
+                id: 0,
+                cmd: "stop_recording".into(),
+                payload: serde_json::json!({}),
+            });
+        }
         self.shutdown_requested.store(true, Ordering::SeqCst);
         self.drain_finished_bg_import();
         let _ = self.persist();
@@ -713,7 +758,15 @@ impl AppController {
                 )
             }
 
-            "start_recording" => match self.start_recording_internal(None, false) {
+            "start_recording" => match self.start_recording_internal(
+                p.get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned),
+                false,
+                p.get("teams").and_then(Value::as_bool).unwrap_or(false),
+            ) {
                 Ok((mid, active_device)) => self.ok_resp(
                     id,
                     Some(format!(
@@ -733,7 +786,37 @@ impl AppController {
                 self.ok_resp(id, Some(msg), None)
             }
 
+            "pause_recording" => {
+                let Some(rec) = self.live_recorder.as_ref() else {
+                    return self.err_resp(id, "No active recording");
+                };
+                let paused = p.get("paused").and_then(Value::as_bool).unwrap_or(true);
+                if let Some(track) = self.teams_capture.as_mut() {
+                    if let Err(e) = track.pause(paused) {
+                        return self.err_resp(id, e);
+                    }
+                }
+                if let Some(m) = self
+                    .data
+                    .meetings
+                    .iter_mut()
+                    .find(|m| Some(&m.id) == self.recording_meeting_id.as_ref())
+                {
+                    m.status = if paused {
+                        MeetingStatus::Paused
+                    } else {
+                        MeetingStatus::Recording
+                    };
+                }
+                rec.paused.store(paused, Ordering::SeqCst);
+                if paused {
+                    rec.level_bits.store(0, Ordering::Relaxed);
+                }
+                self.ok_resp(id, None, None)
+            }
+
             "stop_recording" => {
+                self.preview = None;
                 let Some(recorder) = self.live_recorder.take() else {
                     return self.err_resp(id, "No active recording to stop");
                 };
@@ -742,15 +825,39 @@ impl AppController {
                     self.suppress_auto_start();
                 }
                 let mid = self.recording_meeting_id.take();
-                match recorder.stop() {
-                    Ok((wav_path, dur, size)) => {
+                let mut teams = self.teams_capture.take();
+                let mixed = teams.is_some();
+                if let Some(track) = teams.as_mut() {
+                    track.request_stop();
+                }
+                let result = recorder.stop();
+                let complete = teams.as_mut().is_some_and(|t| t.stop());
+                match result {
+                    Ok((wav_path, mut dur, mut size)) => {
+                        let source = if let Some(track) = teams {
+                            let note = track.finish(&wav_path, complete);
+                            if let Ok(reader) = hound::WavReader::open(&wav_path) {
+                                dur = reader.duration() as f64 / 16000.0;
+                            }
+                            size = std::fs::metadata(&wav_path)
+                                .map(|m| m.len())
+                                .unwrap_or(size);
+                            note
+                        } else {
+                            "Microphone only".to_owned()
+                        };
+
                         if let Some(ref m_id) = mid {
                             if let Some(ref srv) = self.audio_server {
                                 srv.register_meeting_audio(m_id, wav_path.clone());
                             }
                             let audio_url = self.audio_server.as_ref().map(|s| s.url_for(m_id));
                             let tcfg = self.data.transcription.clone();
-                            let local_label = self.data.pro.local_speaker_label.clone();
+                            let local_label = if mixed {
+                                "Unattributed".to_string()
+                            } else {
+                                self.data.pro.local_speaker_label.clone()
+                            };
                             let w_res = transcribe_with_local_whisper(
                                 &wav_path,
                                 &self.data_dir,
@@ -767,7 +874,11 @@ impl AppController {
                                 match w_res {
                                     Ok(report) => {
                                         m.engine_used = format!("Local Whisper ({})", tcfg.model);
-                                        let base_clause = report.engine_note;
+                                        let base_clause = if report.chunks.is_empty() {
+                                            format!("{source}. No speech detected. Check the recording before generating a summary")
+                                        } else {
+                                            format!("{source}. {}", report.engine_note)
+                                        };
                                         for (i, ch) in report.chunks.iter().enumerate() {
                                             m.segments.push(TranscriptSegment {
                                                 id: (m.segments.len() as u64) + (i as u64) + 1,
@@ -820,8 +931,31 @@ impl AppController {
                                         }
                                     }
                                     Err(err_msg) => {
-                                        m.transcription_note = Some(err_msg);
+                                        m.transcription_note = Some(format!("{source}. {err_msg}"));
                                     }
+                                }
+                            }
+                        }
+                        if !self.data.recordings.save_audio_recordings {
+                            if let Some(m) = self
+                                .data
+                                .meetings
+                                .iter_mut()
+                                .find(|m| Some(&m.id) == mid.as_ref())
+                            {
+                                if fs::remove_file(&wav_path).is_ok() {
+                                    m.audio_path = None;
+                                    m.audio_url = None;
+                                    m.audio_size_bytes = None;
+                                    if let Some(server) = &self.audio_server {
+                                        if let Ok(mut map) = server.file_map.lock() {
+                                            map.remove(&m.id);
+                                        }
+                                    }
+                                } else {
+                                    m.transcription_note = Some(format!(
+                                        "{source}. Could not remove the temporary WAV."
+                                    ));
                                 }
                             }
                         }
@@ -829,12 +963,45 @@ impl AppController {
                             &self.data,
                             "recording_stopped",
                             "Meetily Pro",
-                            &format!("Recording saved ({:.1}s WAV).", dur),
+                            &format!("Recording stopped ({dur:.1}s)."),
                         );
                         let _ = self.persist();
+                        if self.data.summary.auto_summary
+                            && !self.shutdown_requested.load(Ordering::SeqCst)
+                        {
+                            if let Some(mid) = mid.filter(|mid| {
+                                self.data
+                                    .meetings
+                                    .iter()
+                                    .any(|m| m.id == *mid && !m.segments.is_empty())
+                            }) {
+                                let mut response = self.handle_request(IpcRequest {
+                                    id,
+                                    cmd: "generate_summary".into(),
+                                    payload: serde_json::json!({"meeting_id":mid}),
+                                });
+                                response.message = Some(format!(
+                                    "{source}. {}",
+                                    response.message.unwrap_or_default()
+                                ));
+                                return response;
+                            }
+                        }
+                        if !self.data.recordings.save_audio_recordings {
+                            return self.ok_resp(
+                                id,
+                                Some(format!(
+                                    "{source}. Recording stopped. Audio storage disabled."
+                                )),
+                                None,
+                            );
+                        }
                         self.ok_resp(
                             id,
-                            Some(format!("Saved playable WAV ({:.1}s, {size} bytes)", dur)),
+                            Some(format!(
+                                "{source}. Saved playable WAV ({:.1}s, {size} bytes)",
+                                dur
+                            )),
                             None,
                         )
                     }
@@ -1075,6 +1242,9 @@ impl AppController {
                     .all(|s| matches!(s.text.trim(), "" | "[BLANK_AUDIO]"))
                 {
                     return self.err_resp(id, "No transcript. Select an installed Local Whisper model in Settings > Transcription, then use Transcript > Re-transcribe.");
+                }
+                if crate::llm::repetitive_audio(&meeting_snapshot) {
+                    return self.err_resp(id, "The transcript mostly repeats the same phrases. Check playback or re-transcribe with another model before summarizing.");
                 }
                 let result = if use_deterministic {
                     Ok(generate_template_summary(&meeting_snapshot, &tpl, &sum_cfg))
@@ -1473,7 +1643,11 @@ impl AppController {
                     self.data.general.notifications_enabled = v;
                 }
                 if let Some(days) = p.get("auto_delete_days") {
-                    self.data.general.auto_delete_days = days.as_u64().map(|d| d as u32);
+                    self.data.general.auto_delete_days = match days.as_u64() {
+                        Some(d @ (7 | 30 | 90)) => Some(d as u32),
+                        None if days.is_null() => None,
+                        _ => return self.err_resp(id, "Choose Never, 7, 30 or 90 days"),
+                    };
                 }
                 if let Err(e) = self.persist() {
                     return self.err_resp(id, e);
@@ -1578,6 +1752,9 @@ impl AppController {
                 }
                 if let Some(v) = p.get("auto_record_start_enabled").and_then(Value::as_bool) {
                     self.data.recordings.auto_record_start_enabled = v;
+                    if v {
+                        self.data.pro.meeting_detection_enabled = true;
+                    }
                 }
                 if let Some(v) = p
                     .get("auto_record_start_delay_seconds")
@@ -1587,6 +1764,9 @@ impl AppController {
                 }
                 if let Some(v) = p.get("auto_record_end_enabled").and_then(Value::as_bool) {
                     self.data.recordings.auto_record_end_enabled = v;
+                    if v {
+                        self.data.pro.meeting_detection_enabled = true;
+                    }
                 }
                 if let Some(v) = p
                     .get("auto_record_end_delay_seconds")
@@ -1615,6 +1795,9 @@ impl AppController {
                 }
                 if let Some(v) = p.get("default_mic_device").and_then(Value::as_str) {
                     self.data.recordings.default_mic_device = v.to_string();
+                }
+                if let Some(v) = p.get("teams_on_manual_start").and_then(Value::as_bool) {
+                    self.data.recordings.teams_on_manual_start = v;
                 }
                 if let Some(v) = p.get("default_system_device").and_then(Value::as_str) {
                     self.data.recordings.default_system_device = v.to_string();
@@ -2543,4 +2726,60 @@ mod recording_tests {
         ctrl.process_detection(teams(), 1, 25, 60);
         assert_eq!(ctrl.detection_state.pending_start_seconds, Some(25));
     }
+}
+
+// Retention is opt-in and limited to WAVs created by the recorder, never external imports.
+fn expire_local_recordings(data: &mut AppData) -> bool {
+    let Some(days @ (7 | 30 | 90)) = data.general.auto_delete_days else {
+        return false;
+    };
+    let cutoff = Local::now().naive_local() - chrono::Duration::days(i64::from(days));
+    let mut changed = false;
+    for m in &mut data.meetings {
+        if !m.id.starts_with("mtg-rec-") || m.status != MeetingStatus::Completed {
+            continue;
+        }
+        let Ok(date) = chrono::NaiveDateTime::parse_from_str(&m.created_at, "%Y-%m-%d %H:%M")
+        else {
+            continue;
+        };
+        if date >= cutoff {
+            continue;
+        }
+        let Some(path) = m.audio_path.as_deref().map(Path::new) else {
+            continue;
+        };
+        if path.parent() != Some(Path::new(&data.general.recordings_location))
+            || path.file_stem().and_then(|x| x.to_str()) != Some(m.id.as_str())
+            || path.extension().and_then(|x| x.to_str()) != Some("wav")
+        {
+            continue;
+        }
+        if fs::remove_file(path).is_ok() {
+            m.audio_path = None;
+            m.audio_url = None;
+            m.audio_size_bytes = None;
+            changed = true;
+        }
+    }
+    changed
+}
+#[test]
+fn retention_preserves_notes_and_external_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut d = AppData::default_with_recordings_dir(tmp.path().to_string_lossy().into_owned());
+    let path = tmp.path().join("mtg-rec-123.wav");
+    fs::write(&path, "sample").unwrap();
+    let m = &mut d.meetings[0];
+    m.id = "mtg-rec-123".into();
+    m.status = MeetingStatus::Completed;
+    m.created_at = "2000-01-01 12:00".into();
+    m.audio_path = Some(path.to_string_lossy().into_owned());
+    assert!(!expire_local_recordings(&mut d));
+    d.general.auto_delete_days = Some(30);
+    d.general.recordings_location = tmp.path().join("other").to_string_lossy().into_owned();
+    assert!(!expire_local_recordings(&mut d));
+    d.general.recordings_location = tmp.path().to_string_lossy().into_owned();
+    assert!(expire_local_recordings(&mut d));
+    assert!(!path.exists() && !d.meetings[0].segments.is_empty());
 }

@@ -3,9 +3,12 @@ mod diarize;
 mod engine;
 mod gateway;
 mod ipc;
+mod live;
 mod llm;
 mod macos_native;
 mod models;
+mod subtitles;
+mod teams;
 mod whisper;
 
 use engine::resolve_data_dir;
@@ -302,6 +305,14 @@ fn main() -> wry::Result<()> {
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(960.0, 640.0));
 
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::WindowBuilderExtMacOS;
+        win_builder = win_builder
+            .with_fullsize_content_view(true)
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true);
+    }
     if headless_shot {
         win_builder = win_builder.with_focused(false);
         #[cfg(target_os = "windows")]
@@ -407,6 +418,11 @@ fn main() -> wry::Result<()> {
             }
             Event::MainEventsCleared => {
                 if !headless_shot {
+                    while let Ok(key) = global_hotkey::GlobalHotKeyEvent::receiver().try_recv() {
+                        if key.state == global_hotkey::HotKeyState::Pressed {
+                            let _ = webview.evaluate_script("toggleRecordingFlow()");
+                        }
+                    }
                     if floating_pill.take_stop_requested() && controller.live_recorder.is_some() {
                         let resp = controller.handle_request(IpcRequest {
                             id: 0,
@@ -420,7 +436,11 @@ fn main() -> wry::Result<()> {
                             let _ = webview.evaluate_script(&js);
                         }
                     }
+                    let was_recording = controller.live_recorder.is_some();
                     controller.poll_meeting_detection_tick(false);
+                    if was_recording != controller.live_recorder.is_some() {
+                        let _ = webview.evaluate_script("callIpc('bootstrap', {})");
+                    }
                     if last_pill_sync.elapsed() >= Duration::from_millis(500) {
                         last_pill_sync = Instant::now();
                         let elapsed = controller

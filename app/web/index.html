@@ -392,6 +392,147 @@
     padding: 8px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 500; box-shadow: var(--shadow-md);
   }
   .hidden { display: none !important; }
+  /* Shared OpenMeeting tokens for the compact desktop shell and settings. */
+  :root{--accent:#2671ff;--accent-fg:white;--selection:#eff6ff;--frame:1104px;--ink:#101828;--muted:#475467}
+  .dark{--selection:#172f50;--ink:#f9fafb;--muted:#cbd5e1}
+  body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
+  button,input,select,textarea{font-family:inherit}
+  button:focus-visible,.switch:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  .sidebar{position:relative;overflow:visible;z-index:4}
+  .sidebar-header{height:44px;min-height:44px;border:0;padding:0 10px 0 88px;position:relative}
+  .brand{font-size:14px;font-weight:600;color:var(--fg-secondary);gap:4px}
+  .brand-mark{display:none}
+  .sidebar-header .pro-badge{color:inherit;background:none;padding:0;font-size:14px;text-transform:capitalize;letter-spacing:0}
+  #sidebar-mode-switcher,#theme-toggle-btn{position:absolute;opacity:0;transition:opacity .15s}
+  #sidebar-mode-switcher{right:31px;background:var(--bg-muted)}
+  #theme-toggle-btn{right:2px}
+  .sidebar-header:is(:hover,:focus-within) .brand{opacity:0}
+  .sidebar-header:is(:hover,:focus-within) :is(#sidebar-mode-switcher,#theme-toggle-btn){opacity:1}
+  #btn-collapse-sidebar{position:absolute;right:-24px;top:80px;background:var(--bg-subtle);box-shadow:var(--shadow-sm);border:1px solid var(--border-soft);border-radius:50%;width:38px;height:38px;color:var(--fg);z-index:5}
+  #btn-collapse-sidebar svg{width:24px;height:24px}
+  .sidebar.collapsed #btn-collapse-sidebar{transform:rotate(180deg)}
+  .sidebar.collapsed .sidebar-header{padding:0}
+  .sidebar.collapsed #sidebar-mode-switcher{display:none}
+  .sidebar-search{padding:4px 12px 12px}
+  .search-box{height:36px;border-radius:9px;background:var(--bg);padding:0 12px;gap:12px}
+  .search-box input{font-size:14px;min-width:0}
+  .nav-list{padding:8px}
+  .nav-item,.nav-item.active{background:var(--bg);border:1px solid var(--border);border-radius:12px;height:40px;font-size:16px;font-weight:600;padding:0 8px;color:var(--fg-secondary)}
+  .nav-item:hover,.meeting-row:hover{background:var(--bg-subtle)}
+  .folder-hdr{padding:5px 16px 4px;text-transform:none;letter-spacing:0;font-size:16px;font-weight:600;color:var(--fg-secondary);gap:10px}
+  .meetings-scroll{padding:0 8px}
+  .meeting-row{position:relative;margin:0;height:61px;padding:6px 12px;border:0;border-top:1px solid var(--border-soft);border-radius:10px}
+  .meeting-row-title{font-size:14px;font-weight:500;color:var(--ink)}
+  .meeting-row-meta{font-size:12px;gap:6px;margin-top:5px}
+  .del-btn{position:absolute;right:4px;opacity:0;background:var(--bg-subtle);border-radius:5px;font-size:16px}
+  .del-btn:first-of-type{right:29px}
+  .meeting-row:is(:hover,:focus-within) .del-btn{opacity:1}
+  .sidebar-footer{padding:8px 8px 11px;gap:6px;border-top:1px solid var(--border-soft)}
+  .sidebar-footer .btn,#btn-open-about{height:32px;min-height:32px;padding:0 10px;font-size:14px;font-weight:500;border-radius:10px;border:0;box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center;gap:8px;width:100%;background:var(--border);color:var(--fg-secondary)}
+  .sidebar-footer .btn-record{background:#e93434;color:white;font-weight:600;margin-bottom:2px}
+  .sidebar-footer .btn:hover,#btn-open-about:hover{filter:brightness(.95)}
+  .sidebar-footer .btn-settings.current{background:color-mix(in srgb,var(--border),var(--fg) 9%)}
+  .sidebar-footer .footer-about{display:flex;flex-direction:column;gap:10px;padding:0;margin:0;font-size:12px;color:var(--fg-muted)}
+  #btn-open-about{cursor:pointer;text-decoration:none}
+  .settings-head{flex:none;margin:0 32px;border-bottom:1px solid var(--border-soft)}
+  .settings-head>div{display:flex;align-items:center;height:56px;max-width:var(--frame);margin:auto;gap:8px}
+  .settings-head h1{margin:0;font-size:20px;font-weight:600}
+  .settings-head button{background:none;border:0;color:var(--muted);font-size:14px;cursor:pointer;padding:8px}
+  .settings-head button:last-child{margin-left:auto;background:var(--bg-subtle);border-radius:50%;font-size:21px;width:32px;height:32px;padding:0;box-shadow:var(--shadow-sm)}
+  .prefs-scroll{flex:1;overflow:auto;padding:16px 32px 42px}
+  .prefs{max-width:var(--frame);margin:auto;border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-sm);background:var(--bg)}
+  #settings-tabs-bar{display:flex;gap:0;padding:0;margin:0;background:none;border-radius:10px 10px 0 0;border-bottom:1px solid var(--border);overflow:hidden}
+  #settings-tabs-bar .tab-btn{display:flex;align-items:center;gap:7px;border-radius:0;box-shadow:none;padding:0 16px;height:42px;font-size:14px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent}
+  #settings-tabs-bar .tab-btn:hover{background:var(--bg-subtle)}
+  #settings-tabs-bar .active{background:var(--selection);color:var(--accent);border-color:var(--accent)}
+  [data-settings-tab=pro] svg{color:#e99b00}
+  .prefs-body{padding:16px;font-size:14px}
+  .prefs-body .card{margin:0 0 12px;border-radius:10px;padding:16px}
+  .prefs-body .card:last-child{margin-bottom:0}
+  .prefs-body .card-title,.prefs-body .toggle-row strong,.pref-heading strong{font-size:16px;font-weight:600}
+  .prefs-body .toggle-row{gap:12px}
+  .prefs-body .toggle-row>div{min-width:0}
+  .prefs-body .toggle-row strong+div,.prefs-body .toggle-row .pro-badge~div,.prefs-body>.card>.card-title+div:not(.form-grid),.pref-heading small{font-size:14px!important;color:var(--muted)!important;line-height:20px;margin-top:5px}
+  .prefs-body .pro-badge{font-size:11px;font-weight:500;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);margin-left:5px;padding:2px 8px}
+  .prefs-body .switch{width:36px;height:20px}
+  .prefs-body .slider:before{top:2px;left:2px}
+  .prefs-body input[type=range]{accent-color:var(--fg);cursor:pointer}
+  .prefs-body select,.prefs-body .input{font-size:14px;min-height:36px;background:var(--bg);border-radius:9px}
+  .prefs-body .btn{font-size:14px;padding:8px 12px;border-radius:8px;font-weight:400}
+  .prefs-body .btn-danger{color:#dc2626;background:var(--bg);border:1px solid var(--border)}
+  [data-pref=general]>.card:nth-child(2),[data-pref=pro]>.card:nth-child(2),.devices{background:var(--bg-subtle);box-shadow:none;padding:12px}
+  [data-pref=general] .mono[readonly]{font:14px inherit;border:none;padding:0;box-shadow:none;background:none;color:var(--muted);min-height:0;width:100%}
+  [data-pref=general]>.card:nth-child(3),[data-pref=recordings]>.card:first-child,[data-pref=pro]>.card:first-child,[data-pref=transcription]>.card:first-child{border:0;padding:0;box-shadow:none}
+  [data-pref=general]>.card:nth-child(3) .toggle-row,[data-pref=recordings]>.card:first-child .toggle-row,[data-pref=pro]>.card:first-child .toggle-row{border:1px solid var(--border)!important;border-radius:10px;padding:14px 16px!important;margin-top:16px}
+  [data-pref=general] .toggle-row select{width:130px;flex:none}
+  [data-pref=recordings]>.card:first-child .toggle-row:has(input[type=range]),[data-pref=pro]>.card:first-child .toggle-row{border-width:2px!important;padding:17px!important;gap:16px}
+  [data-pref=recordings] .form-grid{grid-template-columns:1fr}
+  .toggle-row>div:has(>input[type=range])>div:first-child{font-size:14px!important}
+  .prefs-body .tier-card{border:2px solid var(--border);background:var(--bg-subtle);border-radius:10px;min-width:0;position:relative}
+  .prefs-body .tier-card:hover{border-color:#a5bded}
+  .prefs-body .tier-card.selected{border-color:var(--accent);background:var(--selection)}
+  .prefs-body [data-model-tier]{min-height:96px;padding:16px!important;margin-top:4px}
+  [data-model-tier] strong{font-size:16px;font-weight:600}
+  [data-model-tier]>div:first-child>div:last-child>div:last-child{font-size:14px!important;margin-top:4px}
+  [data-model-tier] .recommended{position:absolute;right:-7px;top:-8px}
+  .prefs-body .recommended,.prefs-body .active-tier{background:var(--accent);color:white;border-radius:999px;padding:2px 8px;font-size:12px}
+  #transcription-active-footer{text-align:center;padding:8px 0 22px}
+  .pref-heading{display:flex;justify-content:space-between;align-items:center;background:var(--bg-subtle);border:1px solid var(--border);border-bottom:0;border-radius:12px 12px 0 0;padding:12px 16px}
+  .pref-heading small{display:block;margin-top:2px}
+  #ai-provider-grid,#summary-templates-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:12px!important;padding:12px;border:1px solid var(--border);border-radius:0 0 12px 12px}
+  #ai-provider-grid .tier-card{height:65px;justify-content:center;background:var(--bg);gap:1px!important}
+  #ai-provider-grid .selected,#summary-templates-grid .selected{background:color-mix(in srgb,var(--selection),var(--bg) 48%)}
+  .tile-icon{width:36px;height:36px;display:grid;place-items:center;background:var(--bg-muted);color:var(--fg-muted);border-radius:10px}
+  .selected .tile-icon{color:white;background:#2586ec}
+  .provider-row{display:flex;gap:12px;align-items:center}
+  .provider-row small{display:block;color:var(--fg-muted);font-size:11px}
+  .provider-links{position:absolute;right:4px;bottom:4px;display:none;background:var(--bg);border-radius:6px}
+  [data-summary-provider]:is(:hover,:focus-within) .provider-links{display:flex}
+  .check-mark{background:#2586ec;color:white;font-size:11px;border-radius:50%;width:16px;height:16px;display:grid;place-items:center;margin-left:auto}
+  #summary-templates-grid .tier-card{min-height:120px;background-color:var(--bg)}
+  #summary-templates-grid .tier-card.selected{background-color:var(--selection)}
+  #summary-templates-grid strong,.provider-row strong{font-size:14px;font-weight:500}
+  .tile-copy{font-size:12px;color:var(--fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #pro-license-active-panel{background:linear-gradient(90deg,var(--green-soft),var(--bg))!important;border-color:#b1ebc7!important;padding:16px!important}
+  #pro-license-active-panel .form-grid{grid-template-columns:repeat(3,1fr)}
+  #pro-license-active-panel .form-grid>div{background:var(--bg);padding:16px;font-size:14px;border-radius:9px;border:1px solid #b1ebc7}
+  #pro-license-active-panel .form-grid strong{display:block;margin-bottom:8px;color:var(--green-text)}
+  #about-modal{width:620px;max-height:85vh;overflow:auto;line-height:1.55}
+  #about-modal h3{font-size:15px;margin:16px 0 4px}
+  #about-modal p{margin:0 0 10px;color:var(--muted)}
+  .simple-home{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;position:relative;gap:12px;padding:55px 20px}
+  .simple-home h1{font-size:28px;margin:0;font-weight:600;letter-spacing:-.6px}
+  .simple-home .call-title{position:absolute;top:14px;left:24px;max-width:60%;font-size:18px;border:0;background:none;color:var(--fg);font-weight:600}
+  .simple-home .round-mic{width:78px;height:78px;border-radius:50%;background:var(--red);color:white;border:0;cursor:pointer;display:grid;place-items:center;box-shadow:0 4px 16px #df303025}
+  .simple-home .home-tools{position:absolute;top:12px;right:16px;display:flex;gap:8px}
+  .simple-home .home-notes{width:min(600px,95%);margin-top:16px}
+  .simple-home .home-notes summary{cursor:pointer;text-align:center;color:var(--muted)}
+  #main-content:has(.prefs-scroll)~#floating-pill-slot .floating-pill:not(.recording){display:none}
+  @media(max-width:1100px){#ai-provider-grid,#summary-templates-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.prefs-scroll{padding:14px}.settings-head{margin:0 14px}}
+  @media(max-width:850px){#ai-provider-grid,#summary-templates-grid,#pro-license-active-panel .form-grid{grid-template-columns:1fr!important}.prefs-body{padding:10px}#settings-tabs-bar .tab-btn{padding:0 8px}}
+  .live-page{height:100%;display:flex;flex-direction:column;padding:18px 5% 104px;position:relative}
+  .live-head{display:grid;grid-template-columns:1fr 2fr 1fr;align-items:center;gap:10px}
+  .live-badge,.live-name{background:var(--bg-subtle);box-shadow:0 1px 5px #0002;border:1px solid var(--bg);border-radius:28px;height:36px;display:flex;align-items:center;gap:8px;padding:0 13px}
+  .live-badge{font-size:13px;width:max-content}
+  .live-name{justify-self:center;width:min(350px,100%);min-width:0;color:var(--fg);font-size:22px;text-align:center;font-weight:600}
+  .live-wait{display:grid;gap:12px;justify-items:center;margin:auto;color:var(--muted)}
+  .live-lines{flex:1;overflow:auto;width:min(736px,100%);margin:44px auto 0;scrollbar-width:thin}
+  .live-line{display:grid;grid-template-columns:54px 1fr;gap:14px;margin-bottom:32px;font-size:16px;line-height:1.55}
+  .live-line small{display:block;font-size:12px;color:var(--muted);font-weight:500;margin-bottom:8px}
+  .live-line time{font:12px/20px ui-monospace,monospace;color:var(--fg-muted)}
+  .live-dot{display:inline-block;background:#e52617;width:10px;height:10px;border-radius:50%}
+  .live-controls{position:absolute;bottom:48px;left:50%;transform:translateX(-50%);padding:7px 18px;display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--border);border-radius:36px;box-shadow:0 5px 20px #0002}
+  .live-controls button{border:2px solid #929292;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--bg);color:var(--fg);cursor:pointer}
+  .live-controls button:last-child{background:#df291c;color:white;border:none}
+  .live-bars{display:flex;align-items:center;gap:3px;width:28px}
+  .live-bars i{width:4px;border-radius:4px;background:#e52617}
+  .announce{position:absolute;bottom:24px;right:14px;max-width:332px;padding:12px 16px;border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-md);background:var(--bg);font-size:13px}
+  .announce button{background:#135cd4;color:white;border:none;border-radius:7px;padding:7px 12px;cursor:pointer}
+  @media(max-width:1120px){.announce{bottom:116px}}
+  .pill-inactive{display:none}
+  .main:has(.live-page) .floating-pill{display:none}
+  .main:has(.simple-home) .floating-pill:not(.recording){display:none}
+  .meeting-header{padding-top:18px}
 </style>
 </head>
 <body>
@@ -411,7 +552,7 @@
         </div>
         <button class="icon-btn" id="theme-toggle-btn" title="Toggle theme"></button>
         <button class="icon-btn" id="btn-collapse-sidebar" title="Collapse sidebar">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"/><path d="m14 7-5 5 5 5"/></svg>
         </button>
       </div>
     </div>
@@ -446,7 +587,7 @@
         <span>Settings</span>
       </button>
       <div class="footer-about">
-        <button id="btn-open-about">About</button>
+        <button id="btn-open-about"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10v1"/></svg>About</button>
         <span id="version-label">v1.11.2</span>
       </div>
     </div>
@@ -480,7 +621,7 @@ const SUMMARY_PROVIDERS = {
 };
 const REFERENCE_SUMMARY_PROVIDERS = [
   { id: 'Built-in AI', name: 'Built-in AI', subtitle: 'Offline, no API key needed', icon: '⚡', about: 'Runs local GGUF models via CPU llama-cli completely offline with no API key required.' },
-  { id: 'Hosted AI', name: 'Hosted AI', subtitle: 'Managed cloud AI by Meetily', icon: '☁', about: 'Connects to a configured OpenAI-compatible hosted endpoint using your stored API key.' },
+  { id: 'Hosted AI', name: 'Hosted AI', subtitle: 'Configured cloud AI endpoint', icon: '☁', about: 'Connects to a configured OpenAI-compatible hosted endpoint using your stored API key.' },
   { id: 'Custom', name: 'Custom', subtitle: 'OpenAI-compatible endpoint', icon: '⚙', about: 'Calls any OpenAI-compatible /chat/completions endpoint with your stored API key.' },
   { id: 'Ollama', name: 'Ollama', subtitle: 'Local LLMs · Private & offline', icon: '🦙', about: 'Connects to your local Ollama server (http://localhost:11434) with live /api/tags model discovery.' },
   { id: 'Claude', name: 'Claude', subtitle: 'Anthropic AI models', icon: '✦', about: 'Calls Anthropic Messages API directly using your stored 0600 API key.' },
@@ -538,6 +679,42 @@ const ui = {
   toast: null,
 };
 
+function glyph(id,size=16){
+  const paths={
+    general:'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
+    recordings:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
+    transcription:'M4 5a8 3 0 1 0 16 0 8 3 0 1 0-16 0v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0',
+    summary:'M12 2l2.4 7.4L22 12l-7.6 2.6L12 22l-2.4-7.4L2 12l7.6-2.6z',
+    pro:'M2 5l5 5 5-7 5 7 5-5-3 13H5zM6 21h12',
+    Lightning:'M14 2L3 14h8l-1 8 11-12h-8z',
+    Compact:'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7 5l9 5v4',
+    Precise:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M18 12a6 6 0 1 1-12 0 6 6 0 1 1 12 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+    file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h5',
+    globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+    disk:'M3 14l4-9h10l4 9v5H3zm0 0h18M7 17h1m3 0h1',
+    pause:'M8 6h2v12H8zM14 6h2v12h-2z',play:'M6 4l13 8-13 8z',stop:'M5 5h14v14H5z',
+    about:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.3'
+  };
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[id]||paths.general}"/></svg>`;
+}
+function backFromSettings(){ui.nav=ui.beforeSettings||'home';ui.revealedLicenseKey=null;renderAll()}
+function renderLivePage(){
+  const s=ui.snapshot, m=s.data.meetings.find(x=>x.id===s.recording_meeting_id);
+  const lines=s.live_preview?.lines||[], paused=s.paused, level=Math.min(1,(s.mic_level||0)*100);
+  const status=paused?'Paused':s.live_preview?.warning||'Listening...';
+  return `<div class="live-page" id="home-workspace">
+    <div class="live-head"><div class="live-badge"><i class="live-dot"></i>${paused?'Paused':'Recording'} · ${fmtDur(s.recording_elapsed_seconds)}</div>
+      <input class="live-name" aria-label="Meeting title" value="${esc(m?.title||'New Meeting')}" onchange="callIpc('rename_meeting',{id:'${esc(m?.id)}',title:this.value})">
+      <small style="text-align:right;color:var(--fg-muted)">${s.includes_teams?(s.live_preview?.teams_signal?'Mic + Teams':'Mic · Waiting for Teams audio'):'Microphone'}</small></div>
+    ${!lines.length?`<div class="live-wait"><i class="live-dot" style="opacity:.5"></i>${paused?'Paused':esc(s.live_preview?.warning||'Listening for speech...')}<small>Speak to see live transcription</small></div>`:
+      `<div class="live-lines">${lines.map(l=>`<div class="live-line"><time>[${fmtDur(l.at)}]</time><div><small>${esc(l.speaker)}</small>${esc(l.text)}</div></div>`).join('')}<span style="color:var(--fg-muted)"><i class="live-dot" style="opacity:.5"></i> ${esc(status)}</span></div>`}
+    <div class="live-controls"><div class="live-bars">${[8,14,19,24].map(h=>`<i style="height:${3+h*level}px"></i>`).join('')}</div>
+      <button aria-label="${paused?'Resume':'Pause'} recording" onclick="callIpc('pause_recording',{paused:${!paused}})">${glyph(paused?'play':'pause')}</button>
+      <button aria-label="Stop recording" onclick="toggleRecordingFlow()">${glyph('stop',20)}</button></div>
+    ${s.data.recordings.recording_start_notification&&ui.announced!==m?.id?`<div class="announce"><b>Let everyone know you're recording</b><p>Let participants know before you continue.</p><div style="display:flex;justify-content:space-between;align-items:center"><label><input type="checkbox" id="skip-notice" onchange="ui.skipNotice=this.checked" ${ui.skipNotice?'checked':''}> Don't show this again</label><button onclick="ui.announced=ui.snapshot.recording_meeting_id;if(ui.skipNotice)callIpc('update_recordings',{recording_start_notification:false});renderMain()">I've announced it</button></div></div>`:''}
+  </div>`;
+}
+
 function renderSwitch(id, checked, onchangeJs, ariaLabel) {
   return `<label class="switch" aria-label="${esc(ariaLabel)}">
     <input type="checkbox" role="switch" aria-checked="${checked ? 'true' : 'false'}" ${id ? `id="${esc(id)}"` : ''} ${checked ? 'checked' : ''} onchange="${onchangeJs}" />
@@ -566,7 +743,19 @@ function callIpc(cmd, payload = {}) {
 
 window.__meetnoteReceive = function(resp) {
   if (resp && resp.snapshot) {
+    const wasRecording = ui.snapshot?.is_recording;
     ui.snapshot = resp.snapshot;
+    if (!wasRecording && ui.snapshot.is_recording) {
+      ui.nav='home';
+      clearInterval(window._micPoll);
+      window._micPoll=setInterval(()=>{
+        if(!ui.polling&&!document.activeElement?.matches?.('input,textarea,select,[contenteditable]')){
+          ui.polling=true;callIpc('poll_recording_level',{}).finally(()=>ui.polling=false);
+        }
+      },600);
+    }
+    if(wasRecording&&!ui.snapshot.is_recording){clearInterval(window._micPoll);ui.nav='meetings';ui.meetingTab='transcript';}
+
     document.body.classList.toggle('dark', !!ui.snapshot.data.dark_mode);
   }
   if (resp && resp.message) showToast(resp.message);
@@ -670,7 +859,7 @@ function renderSidebarNav() {
   if (brandEl) {
     brandEl.innerHTML = isFull
       ? `<div class="brand-mark"><span style="height:8px"></span><span style="height:14px"></span><span style="height:10px"></span></div><span>OpenMeeting</span>`
-      : `<div class="brand-mark"><span style="height:8px"></span><span style="height:14px"></span><span style="height:10px"></span></div><span>Meetily</span><span class="pro-badge">PRO</span>`;
+      : `<div class="brand-mark"><span style="height:8px"></span><span style="height:14px"></span><span style="height:10px"></span></div><span>Meetily</span><span class="pro-badge">Pro</span>`;
   }
   const sw = document.getElementById('sidebar-mode-switcher');
   if (sw) {
@@ -723,7 +912,7 @@ function renderSidebarMeetings() {
   if (!ui.snapshot) return;
   const data = ui.snapshot.data;
   const q = ui.globalSearch.trim().toLowerCase();
-  const list = data.meetings.filter(m =>
+  const list = data.meetings.filter(m=>m.id!==ui.snapshot.recording_meeting_id).filter(m =>
     !q ||
     m.title.toLowerCase().includes(q) ||
     m.segments.some(s => s.text.toLowerCase().includes(q) || s.speaker_name.toLowerCase().includes(q))
@@ -745,8 +934,8 @@ function renderSidebarMeetings() {
       <div class="meeting-row-main" onclick="selectMeeting('${esc(m.id)}')">
         <div class="meeting-row-title">${esc(m.title)}</div>
         <div class="meeting-row-meta">
-          <span>${esc(m.created_at)}</span>
-          <span>${fmtDur(m.duration_seconds)}</span>
+          <span>${esc(m.created_at.replace(/^(....)-(..)-(..).*/,(_,y,mo,d)=>d+'/'+mo+'/'+y.slice(2)))}</span>
+          ${m.duration_seconds?'<span>·</span><span>'+(m.duration_seconds<60?'&lt;1':Math.floor(m.duration_seconds/60))+'m</span>':''}
         </div>
       </div>
       <button class="del-btn" title="Rename meeting" onclick="event.stopPropagation();promptSidebarRename('${esc(m.id)}','${esc(m.title)}')">✎</button>
@@ -808,6 +997,17 @@ function renderSummaryBody(m, data) {
 
 function renderHomeWorkspace() {
   const { data, capture, is_recording, recording_elapsed_seconds, mic_level } = ui.snapshot;
+  if(is_recording) return renderLivePage();
+  if(data.ui_mode==='simple') return `<div class="simple-home" id="home-workspace">
+    <input class="call-title" placeholder="Enter meeting title" value="${esc(ui.callTitle??'New Call')}" oninput="ui.callTitle=this.value">
+    <div class="home-tools"><div class="segmented" id="home-mode-switcher"><button class="seg-btn active">Simple</button><button class="seg-btn" onclick="callIpc('set_ui_mode',{mode:'full'})">Full</button></div></div>
+    <h1>Welcome to Meetily Pro!</h1><div style="color:var(--fg-muted)">Click the icon to start live transcription</div>
+    <button aria-label="Start recording" class="round-mic" id="home-btn-record" onclick="toggleRecordingFlow()">${glyph('recordings',36)}</button>
+    ${/Mac/.test(window.navigator?.platform||'')?(data.recordings.teams_on_manual_start?`<small>Microsoft Teams + Microphone</small><button class="btn btn-outline" onclick="toggleRecordingFlow(false)">Record microphone only</button>`:`<button id="record-teams"  class="btn btn-outline" onclick="toggleRecordingFlow(true)">Record Teams + Mic</button>`):''}
+    <details class="home-notes"><summary>Audio settings &amp; recent meetings</summary>
+    <p>${esc(capture.status_message)}</p><button class="btn btn-outline" onclick="openSettingsTab('recordings')">Audio Settings</button>
+    ${data.meetings.length?data.meetings.slice(0,5).map(m=>`<div class="toggle-row">${esc(m.title)}<button class="btn btn-outline" onclick="selectMeeting('${esc(m.id)}')">Open</button></div>`).join(''):'<p id="home-empty-state">No meetings recorded yet</p>'}
+    </details></div>`;
   const activeMeeting = currentMeeting();
   const micPct = Math.min(100, Math.round((mic_level || 0) * 180));
   return `<div class="page-wrap"><div class="page-inner" id="home-workspace">
@@ -842,6 +1042,7 @@ function renderHomeWorkspace() {
             <div class="vu-track"><div class="vu-fill ${micPct > 80 ? 'hot' : ''}" id="vu-mic-bar" style="width:${micPct}%"></div></div>
             <span class="mono">${micPct}%</span>
           </div>
+          ${!is_recording && /Mac/.test(window.navigator?.platform || '') ? '<button class="btn btn-primary btn-sm" id="record-teams" onclick="toggleRecordingFlow(true)">Record Teams + Mic</button>' : ''}
           <button class="btn btn-record btn-sm" id="home-btn-record" onclick="toggleRecordingFlow()">${is_recording ? 'Stop Recording' : 'Start Recording'}</button>
           <button class="btn btn-import btn-sm" onclick="callIpc('import_audio_file',{})">Import Audio</button>
           <button class="btn btn-outline btn-sm" onclick="openSettingsTab('recordings')">Audio Settings</button>
@@ -858,7 +1059,7 @@ function renderHomeWorkspace() {
           </div>
         </div>` : `
         <div style="border-top:1px solid var(--border-soft);padding-top:12px;font-size:12.5px;color:var(--fg-muted);">
-          Click <strong>Start Recording</strong> to capture real 16 kHz WAV audio from your microphone, or select any saved meeting under <strong>Meeting Notes</strong>.
+          <strong>Start Recording</strong> uses your microphone only. On macOS 13+, open the Teams desktop app and choose <strong>Record Teams + Mic</strong> to include both sides. Allow Screen &amp; System Audio Recording when prompted. No video is saved.
         </div>`}
     </div>
 
@@ -925,6 +1126,7 @@ function renderMeetingWorkspace() {
         <button class="btn btn-outline btn-sm" id="btn-export-docx" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'docx'})">DOCX</button>
         <button class="btn btn-outline btn-sm" id="btn-export-json" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'json'})">JSON</button>
         <button class="btn btn-outline btn-sm" id="btn-export-txt" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'txt'})">TXT</button>
+        ${['srt','vtt'].map(ext=>`<button class="btn btn-outline btn-sm" id="btn-export-${ext}" onclick="callIpc('export_meeting',{meeting_id:'${esc(m.id)}',format:'${ext}'})">${ext.toUpperCase()}</button>`).join('')}
       </div>
     </div>
     <div style="padding:8px 20px;border-bottom:1px solid var(--border-soft);background:var(--bg-subtle);display:${ui.showCustomPrompt || !isSimple ? 'flex' : 'none'};gap:8px;align-items:center;">
@@ -1043,7 +1245,7 @@ function renderSettingsView() {
       <div class="card">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
           <div class="card-title" style="margin:0;">Recordings Location &amp; Data Management</div>
-          <span class="meta-pill amber" style="font-size:10px;padding:1px 6px;">Local</span>
+          <span style="color:#f59e0b">●</span>
         </div>
         <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Move, copy, or delete your saved recordings.</div>
         <div class="field" style="margin-bottom:8px;">
@@ -1064,7 +1266,7 @@ function renderSettingsView() {
         <div class="card-title">Data Retention</div>
         <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Automatically delete old recordings to save space and reduce data footprint. Off by default; deletion is irreversible.</div>
         <div class="toggle-row" style="border:none;padding:0;">
-          <div><strong>Automatically delete after</strong></div>
+          <div><strong style="font-size:14px">Automatically delete after</strong><small style="display:block;color:var(--muted)">At startup, remove older local recording WAVs. Keep notes, transcripts and imports.</small></div>
           <select id="sel-auto-delete" onchange="callIpc('update_general',{auto_delete_days:this.value ? Number(this.value) : null})">
             <option value="" ${data.general.auto_delete_days === null ? 'selected' : ''}>Never</option>
             <option value="7" ${data.general.auto_delete_days === 7 ? 'selected' : ''}>7 days</option>
@@ -1107,7 +1309,7 @@ function renderSettingsView() {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
             <div>
               <strong>Stop Recording Automatically</strong> <span class="pro-badge">PRO</span>
-              <div style="font-size:12px;color:var(--fg-muted);">End the recording when the meeting app releases your microphone. Needs Automatic Meeting Detection, turned on automatically when you enable this.</div>
+              <div style="font-size:12px;color:var(--fg-muted);">End the recording when all detected meeting apps close. Needs Automatic Meeting Detection, turned on automatically when you enable this.</div>
             </div>
             ${renderSwitch('sw-auto-stop', r.auto_record_end_enabled, "callIpc('update_recordings',{auto_record_end_enabled:this.checked})", 'Stop Recording Automatically')}
           </div>
@@ -1137,7 +1339,7 @@ function renderSettingsView() {
 
       <div style="margin-top:16px;margin-bottom:8px;">
         <div style="font-size:14px;font-weight:600;">Default Audio Devices</div>
-        <div style="font-size:12px;color:var(--fg-muted);">Set your preferred microphone and system audio devices for recording. These will be automatically selected when starting new recordings.</div>
+        <div style="font-size:12px;color:var(--fg-muted);">Select your microphone. Record Teams + Mic follows the Teams desktop app, including when using headphones.</div>
       </div>
 
       <div class="card">
@@ -1153,8 +1355,12 @@ function renderSettingsView() {
                 : '<option value="">No cpal input devices detected</option>')}
             </select>
           </div>
-          <div class="field"><label>System Audio</label>
-            <select id="sel-system-device" onchange="callIpc('update_recordings',{default_system_device:this.value})">
+          ${/Mac/.test(window.navigator?.platform||'')?`<div class="field"><label>System Audio</label>
+            <select id="recording-source" onchange="callIpc('update_recordings',{teams_on_manual_start:this.value==='teams'})">
+              <option value="mic">Microphone only</option><option value="teams" ${r.teams_on_manual_start?'selected':''}>Microsoft Teams + Microphone</option>
+            </select><small>Applies to manual starts. Teams desktop must be open. Automatic starts use only the microphone.</small></div>`:''}
+          <div class="field"><label>Available playback devices (reference only)</label>
+            <select id="sel-system-device">
               ${(capture.output_device_details && capture.output_device_details.length
                 ? capture.output_device_details.map(d => `<option value="${esc(d.name)}" ${d.name === r.default_system_device ? 'selected' : ''}>${esc(d.name)}${d.sample_rate ? ` (${d.sample_rate} Hz • ${d.channels || 2}ch)` : ''}${d.is_default ? ' [Default]' : ''}</option>`).join('')
                 : '<option value="">No cpal output devices detected</option>')}
@@ -1203,11 +1409,11 @@ function renderSettingsView() {
             return `
             <div class="tier-card ${isActive ? 'selected' : ''}" data-model-tier="${esc(m.tier)}" style="flex-direction:row;align-items:center;justify-content:space-between;padding:12px 14px;cursor:pointer;" onclick="${m.ready_locally ? `callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'Local Whisper',model:'${esc(m.model_id)}'})` : ''}">
               <div style="display:flex;align-items:center;gap:12px;">
-                <div style="width:32px;height:32px;border-radius:50%;background:var(--bg-muted);display:flex;align-items:center;justify-content:center;font-size:14px;">${meta.icon}</div>
+                <div style="color:var(--accent)">${glyph(m.tier,22)}</div>
                 <div>
                   <div style="display:flex;align-items:center;gap:6px;">
-                    <strong>${esc(m.tier)}</strong>
-                    ${meta.recommended ? '<span class="meta-pill green" style="font-size:10px;padding:1px 6px;">Recommended</span>' : ''}
+                    <strong>${esc(m.tier)}</strong>${isActive&&m.ready_locally?'<span class="active-tier">✓ Active</span>':''}
+                    ${meta.recommended ? '<span class="recommended">Recommended</span>' : ''}
                   </div>
                   <div style="font-size:12px;color:var(--fg-muted);">${esc(meta.desc)}</div>
                 </div>
@@ -1215,7 +1421,7 @@ function renderSettingsView() {
               <div style="display:flex;align-items:center;gap:8px;">
                 ${m.ready_locally
                   ? (isActive
-                      ? '<span class="meta-pill green">Active</span><span style="font-size:12px;color:var(--green-text);font-weight:600;">● Ready</span>'
+                      ? '<span style="font-size:12px;color:var(--green-text);font-weight:600;">● Ready</span>'
                       : `<span style="font-size:12px;color:var(--green-text);font-weight:500;">● Ready</span><button class="btn btn-outline btn-sm" onclick="event.stopPropagation();callIpc('update_transcription',{model_tier:'${esc(m.tier)}',provider:'Local Whisper',model:'${esc(m.model_id)}'})">Use</button>`)
                   : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();callIpc('download_whisper_model',{model:'${esc(m.model_id)}'})">Download</button>`}
               </div>
@@ -1297,7 +1503,7 @@ function renderSettingsView() {
       </div>
 
       <div class="card">
-        <div class="card-title" style="margin-bottom:4px;">Summary Language</div>
+        <div class="card-title" style="display:flex;gap:8px;align-items:center;margin-bottom:4px;">${glyph("globe")}Summary Language</div>
         <div style="font-size:12px;color:var(--fg-muted);margin-bottom:8px;">Recently used languages appear as quick-switch options in the summary generator. The transcription language always appears first regardless of this list.</div>
         <div style="font-size:12px;font-weight:500;color:var(--fg-secondary);margin-bottom:8px;">Quick-switch options in the summary generator (max 5)</div>
         <div class="chip-row" style="align-items:center;">
@@ -1313,10 +1519,7 @@ function renderSettingsView() {
           </div>` : ''}
       </div>
 
-      <div style="margin-top:14px;margin-bottom:8px;">
-        <div style="font-size:14px;font-weight:600;">AI Provider</div>
-        <div style="font-size:12px;color:var(--fg-muted);">Choose your AI provider for summary generation</div>
-      </div>
+      <div class="pref-heading"><div><strong>AI Provider</strong><small>Choose your AI provider for summary generation</small></div></div>
       <div id="ai-provider-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
         ${REFERENCE_SUMMARY_PROVIDERS.map(prov => {
           const selected = activeProvNorm === prov.id;
@@ -1324,15 +1527,12 @@ function renderSettingsView() {
           const defaultM = (SUMMARY_PROVIDERS[prov.id] || [s.model])[0];
           return `
           <div class="tier-card ${selected ? 'selected' : ''}" data-summary-provider="${esc(prov.id)}" style="padding:12px;cursor:pointer;gap:6px;" onclick="callIpc('update_summary_config',{provider:'${esc(ipcProv)}',model:'${esc(defaultM)}'})">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span style="width:26px;height:26px;border-radius:6px;background:var(--bg-muted);display:inline-flex;align-items:center;justify-content:center;font-size:13px;">${prov.icon}</span>
-                <strong>${esc(prov.name)}</strong>
-              </div>
-              <span style="width:14px;height:14px;border-radius:50%;border:2px solid ${selected ? 'var(--accent)' : 'var(--border)'};background:${selected ? 'var(--accent)' : 'transparent'};display:inline-block;"></span>
+            <div class="provider-row">
+              <span class="tile-icon">${glyph(({'Built-in AI':'disk','Hosted AI':'globe',Ollama:'transcription',Claude:'summary',Groq:'Lightning',OpenAI:'Compact',OpenRouter:'globe'})[prov.id])}</span>
+              <div><strong>${esc(prov.name)}</strong><small>${esc(prov.subtitle)}</small></div>
+              ${selected?'<span class="check-mark">✓</span>':''}
             </div>
-            <div style="font-size:11.5px;color:var(--fg-muted);">${esc(prov.subtitle)}</div>
-            <div style="display:flex;gap:8px;margin-top:4px;font-size:11px;">
+            <div class="provider-links">
               <button class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="event.stopPropagation();ui.aboutProviderInfo=REFERENCE_SUMMARY_PROVIDERS.find(x=>x.id==='${esc(prov.id)}');renderModal()">About this provider</button>
               <button class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" data-configure-provider="${esc(prov.id)}" onclick="event.stopPropagation();openModelsPage('${esc(prov.id)}')">Configure provider</button>
             </div>
@@ -1340,33 +1540,29 @@ function renderSettingsView() {
         }).join('')}
       </div>
 
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <div>
-          <div style="font-size:14px;font-weight:600;">Summary Templates</div>
-          <div style="font-size:12px;color:var(--fg-muted);">Choose how your meeting summaries are structured</div>
-        </div>
+      <div class="pref-heading">
+        <div><strong>Summary Templates</strong><small>Choose how your meeting summaries are structured</small></div>
         <div class="toolbar-group">
           <button class="btn btn-outline btn-sm" onclick="callIpc('import_template',{})">Import</button>
           <button class="btn btn-primary btn-sm" onclick="createNewTemplatePrompt()">New</button>
         </div>
       </div>
       <div id="summary-templates-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px;">
-        ${data.templates.map(t => {
+        ${[...data.templates].sort((a,b)=>Number(a.id.startsWith('standard_meeting'))-Number(b.id.startsWith('standard_meeting'))).map(t => {
           const isSel = t.id === data.selected_template_id;
           const menuOpen = ui.openTemplateMenuId === t.id;
           return `
           <div class="tier-card ${isSel ? 'selected' : ''}" data-template-card="${esc(t.id)}" style="padding:12px;position:relative;cursor:pointer;" onclick="callIpc('update_summary_config',{selected_template_id:'${esc(t.id)}'})">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
               <div style="display:flex;align-items:center;gap:6px;">
-                <span title="Drag handle" style="color:var(--fg-muted);cursor:grab;">⋮⋮</span>
-                <strong>${esc(t.name)}</strong>
+                <span class="tile-icon">${glyph("file")}</span>
               </div>
               <div style="display:flex;align-items:center;gap:6px;">
                 ${isSel ? '<span style="width:16px;height:16px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-size:10px;">✓</span>' : ''}
                 <button class="btn btn-outline btn-sm" style="padding:1px 6px;font-size:12px;" onclick="event.stopPropagation();ui.openTemplateMenuId=ui.openTemplateMenuId==='${esc(t.id)}'?null:'${esc(t.id)}';renderMain()">…</button>
               </div>
             </div>
-            <div style="font-size:11.5px;color:var(--fg-muted);margin-top:4px;">${esc(t.description)}</div>
+            <strong class="tile-copy" style="color:var(--ink)">${esc(t.name)}</strong><div class="tile-copy">${esc(t.description)}</div>
             ${menuOpen ? `
               <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);display:flex;gap:6px;flex-wrap:wrap;" onclick="event.stopPropagation()">
                 <button class="btn btn-outline btn-sm" onclick="ui.viewingTemplateId='${esc(t.id)}';ui.openTemplateMenuId=null;renderModal()">View template</button>
@@ -1410,7 +1606,7 @@ function renderSettingsView() {
     body = `
       <div class="card">
         <div class="card-title" style="margin-bottom:2px;">PRO Features</div>
-        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Unlock advanced features with a PRO license</div>
+        <div style="font-size:12px;color:var(--fg-muted);margin-bottom:10px;">Advanced features included with OpenMeeting</div>
         <div class="toggle-row">
           <div>
             <strong>Speaker Diarization</strong> <span class="pro-badge">PRO</span> <span class="meta-pill blue" style="font-size:10px;padding:1px 6px;">Beta</span>
@@ -1421,7 +1617,7 @@ function renderSettingsView() {
         <div class="toggle-row">
           <div>
             <strong>Meeting Detection</strong> <span class="pro-badge">PRO</span>
-            <div style="font-size:12px;color:var(--fg-muted);">Automatically detect when meeting apps use your microphone</div>
+            <div style="font-size:12px;color:var(--fg-muted);">Automatically detect when supported meeting apps are running</div>
           </div>
           ${renderSwitch('sw-meeting-detection', p.meeting_detection_enabled, "callIpc('update_pro_config',{meeting_detection_enabled:this.checked})", 'Meeting Detection')}
         </div>
@@ -1458,8 +1654,8 @@ function renderSettingsView() {
         </div>` : ''}
 
         <div id="pro-license-active-panel" style="background:var(--green-soft);color:var(--green-text);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px;">
-          <div style="font-weight:700;font-size:13.5px;margin-bottom:2px;">PRO License Active</div>
-          <div style="font-size:12px;margin-bottom:10px;">Your PRO features are currently active</div>
+          <div style="font-weight:700;font-size:13.5px;margin-bottom:2px;">OpenMeeting features active</div>
+          <div style="font-size:12px;margin-bottom:10px;">Your PRO features are currently active in this local build.</div>
           <div class="form-grid" style="font-size:12px;">
             <div><strong>Time Remaining</strong><div>Local Build (No vendor license emulated)</div></div>
             <div><strong>Generated On</strong><div>${esc(p.license_generated_on)}</div></div>
@@ -1544,14 +1740,13 @@ function renderSettingsView() {
       </div>`;
   }
 
-  return `<div class="page-wrap"><div class="page-inner">
-    <div class="page-title">Settings</div>
-    <div class="page-desc">Persisted automatically to Application Support. Current mode: <strong>${data.ui_mode === 'simple' ? 'Simple' : 'Full'}</strong>.</div>
-    <div class="tabs-bar" id="settings-tabs-bar">
-      ${tabs.map(([id, lbl]) => `<button class="tab-btn ${ui.settingsTab === id ? 'active' : ''}" data-settings-tab="${id}" onclick="ui.settingsTab='${id}';renderMain()">${lbl}</button>`).join('')}
-    </div>
-    ${body}
-  </div></div>`;
+  return `<div class="settings-head"><div><button onclick="backFromSettings()">←&nbsp; Back</button><h1>Settings</h1><button aria-label="Close settings" onclick="backFromSettings()">×</button></div></div>
+    <div class="prefs-scroll"><div class="prefs">
+      <div class="tabs-bar" id="settings-tabs-bar">
+        ${tabs.map(([id,lbl])=>`<button class="tab-btn ${ui.settingsTab===id?'active':''}" data-settings-tab="${id}" onclick="ui.settingsTab='${id}';renderMain()">${glyph(id,15)}${lbl}</button>`).join('')}
+      </div>
+      <div class="prefs-body" data-pref="${ui.settingsTab}">${body}</div>
+    </div></div>`;
 }
 
 function openModelsPage(providerHint) {
@@ -1805,6 +2000,11 @@ function renderMain() {
 
   // Main content
   const el = document.getElementById('main-content');
+  const oldLines=el.querySelector?.('.live-lines');
+  const follow=!oldLines||oldLines.scrollHeight-oldLines.scrollTop-oldLines.clientHeight<44;
+  const oldScroll=el.querySelector?.('.prefs-scroll');
+  const sameTab=el.querySelector?.('[data-pref]')?.getAttribute('data-pref')===ui.settingsTab;
+  document.getElementById('btn-open-settings')?.classList.toggle('current',ui.nav==='settings');
   if (ui.nav === 'home') el.innerHTML = renderHomeWorkspace();
   else if (ui.nav === 'meetings') el.innerHTML = renderMeetingWorkspace();
   else if (ui.nav === 'settings') el.innerHTML = renderSettingsView();
@@ -1812,6 +2012,11 @@ function renderMain() {
   else if (ui.nav === 'speakers') el.innerHTML = renderSpeakersPage();
   else if (ui.nav === 'templates') { ui.settingsTab = 'summary'; el.innerHTML = renderSettingsView(); }
   else if (ui.nav === 'integrations') el.innerHTML = `<div class="page-wrap"><div class="page-inner"><div class="page-title">Integrations & API</div>${renderIntegrationsContent()}</div></div>`;
+
+  const lines=el.querySelector?.('.live-lines');
+  if(lines)lines.scrollTop=follow?lines.scrollHeight:oldLines.scrollTop;
+  const scroll=el.querySelector?.('.prefs-scroll');
+  if(scroll&&sameTab&&oldScroll)scroll.scrollTop=oldScroll.scrollTop;
 
   // Floating recording status pill (in-app overlay pill; drives real cpal recording)
   const pillSlot = document.getElementById('floating-pill-slot');
@@ -1888,7 +2093,10 @@ function renderModal() {
       <div class="modal" id="about-modal">
         <div style="font-size:17px;font-weight:700;margin-bottom:4px;">OpenMeeting</div>
         <p style="font-size:13px;color:var(--fg-secondary);margin-bottom:10px;"><strong>Version 1.11.2</strong> — Rebuilt from the MIT-licensed Meetily (Zackriya Solutions) for more advanced customization.</p>
-        <p style="font-size:12px;color:var(--green-text);background:var(--green-soft);padding:8px 10px;border-radius:7px;margin-bottom:12px;">Working capabilities: Live microphone capture (cpal 16 kHz WAV), local Whisper transcription, WeSpeaker ResNet34 ONNX speaker diarization, local GGUF LLM summaries, Ollama and cloud AI providers, Markdown/PDF/DOCX/JSON/TXT exports, NSWorkspace meeting detection, and always-on-top floating pill. System audio loopback (ScreenCaptureKit) remains unlinked.</p>
+        <h3>From Meetily</h3><p>Meeting Notes, recording controls, transcript editing, speaker labels, AI summaries, templates, and the five Settings tabs follow Meetily Pro.</p>
+        <h3>Added in OpenMeeting</h3><p>Full mode adds a split workspace, speaker profiles, local model checks, custom prompts, extra exports, advanced audio controls, and the local API. Manual Stop blocks repeat starts while meeting apps remain open.</p>
+        <h3>Adapted from Meetrium</h3><p>Record Teams + Mic uses ScreenCaptureKit to include the Teams desktop app. Live captions show the microphone and guest tracks. Export timed captions as SRT or WebVTT.</p>
+        <p>OpenMeeting runs independently. A Meetily subscription or license is not linked to this build.</p>
         <p style="font-size:12px;color:var(--fg-muted);margin-bottom:14px;"><strong>MIT Attribution:</strong> OpenMeeting (github.com/yravg/OpenMeeting) is licensed under the MIT License and rebuilt from Meetily by Zackriya Solutions (github.com/Zackriya-Solutions/meetily).</p>
         <div style="text-align:right;"><button class="btn btn-primary btn-sm" onclick="ui.showAbout=false;renderModal()">Close</button></div>
       </div>
@@ -1924,8 +2132,10 @@ function renderToast() {
 }
 
 function renderAll() {
+  const recIcon=document.querySelector?.('#btn-start-recording svg');
+  if(recIcon)recIcon.outerHTML=glyph(ui.snapshot?.is_recording?'stop':'recordings',15);
   const recordLabel = document.getElementById('recording-action-label');
-  if (recordLabel) recordLabel.textContent = ui.snapshot?.is_recording ? 'Stop Recording' : 'Start Recording';
+  if (recordLabel) recordLabel.textContent = ui.snapshot?.is_recording ? 'Stop Recording' : (ui.snapshot?.data?.recordings?.teams_on_manual_start ? 'Record Teams + Mic' : 'Start Recording');
   renderSidebarNav();
   renderSidebarMeetings();
   renderMain();
@@ -1935,33 +2145,29 @@ function renderAll() {
 
 // Actions
 function setNav(n) { ui.nav = n; if (n !== 'settings') ui.revealedLicenseKey = null; renderAll(); }
-function openSettingsTab(tab) { ui.nav = 'settings'; ui.settingsTab = tab; ui.revealedLicenseKey = null; renderAll(); }
+function openSettingsTab(tab) { if(ui.nav!=='settings')ui.beforeSettings=ui.nav;ui.nav = 'settings'; ui.settingsTab = tab; ui.revealedLicenseKey = null; renderAll(); }
 function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; ui.revealedLicenseKey = null; return callIpc('select_meeting', { id }); }
 function toggleEditSeg(id) { ui.editingSegId = ui.editingSegId === id ? null : id; renderTranscriptSlot(); }
 function onMeetingSearchInput(val) { ui.meetingSearch = val; renderTranscriptSlot(); }
 let recordingTransition = null;
-function toggleRecordingFlow() {
+function toggleRecordingFlow(teams = ui.snapshot?.data?.recordings?.teams_on_manual_start || false) {
   if (recordingTransition) return recordingTransition;
-  recordingTransition = changeRecordingState().finally(() => { recordingTransition = null; });
+  recordingTransition = changeRecordingState(teams).finally(() => { recordingTransition = null; });
   return recordingTransition;
 }
 
-function changeRecordingState() {
+function changeRecordingState(teams) {
   if (ui.snapshot && ui.snapshot.is_recording) {
     clearInterval(window._micPoll);
-    return callIpc('stop_recording', {});
+    showToast('Saving audio and transcribing…');
+    const controls=document.querySelector?.('.live-controls');
+    if(controls)controls.innerHTML='<div style="padding:8px;white-space:nowrap">Saving and transcribing…</div>';
+    return callIpc('stop_recording', {}).then(resp=>{if(resp.snapshot&&!resp.snapshot.is_recording){ui.callTitle='';ui.nav='meetings';ui.meetingTab='transcript';renderAll()}return resp});
   }
   ui.nav = 'home';
-  return callIpc('start_recording', {}).then((resp) => {
+  return callIpc('start_recording', {teams: teams === true,title:ui.callTitle||''}).then((resp) => {
     if (resp && resp.ok) {
-      clearInterval(window._micPoll);
-      window._micPoll = setInterval(() => {
-        if (ui.snapshot && ui.snapshot.is_recording) {
-          callIpc('poll_recording_level', {});
-        } else {
-          clearInterval(window._micPoll);
-        }
-      }, 200);
+      ui.skipNotice=false;
     } else {
       ui.showCaptureNotice = true;
       renderMain();
@@ -2119,7 +2325,7 @@ document.getElementById('theme-toggle-btn').addEventListener('click', () => {
 });
 document.getElementById('btn-start-recording').addEventListener('click', startMeetingFlow);
 document.getElementById('btn-import-audio').addEventListener('click', () => callIpc('import_audio_file', {}));
-document.getElementById('btn-open-settings').addEventListener('click', () => { ui.nav = 'settings'; renderAll(); });
+document.getElementById('btn-open-settings').addEventListener('click', () => openSettingsTab(ui.settingsTab));
 document.getElementById('btn-open-about').addEventListener('click', () => { ui.showAbout = true; renderModal(); });
 document.getElementById('btn-collapse-sidebar').addEventListener('click', () => {
   ui.sidebarCollapsed = !ui.sidebarCollapsed;

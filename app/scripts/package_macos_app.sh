@@ -23,6 +23,8 @@ if [[ -f "$APP_DIR/scripts/diarize.py" ]]; then
   chmod +x "$BUNDLE/Contents/Resources/diarize.py"
 fi
 
+swiftc -parse-as-library -O "$APP_DIR/scripts/teams_audio.swift" -o "$BUNDLE/Contents/MacOS/teams_audio"
+
 # Bundle compiled macOS Speech framework transcription helper
 if [[ -x /usr/bin/swiftc ]]; then
   SPEECH_SRC="$(mktemp -d)/speech_transcribe.swift"

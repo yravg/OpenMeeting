@@ -879,6 +879,8 @@ pub fn export_meeting_to_dir(
     let ext = match format {
         "json" => "json",
         "txt" => "txt",
+        "srt" => "srt",
+        "vtt" => "vtt",
         "pdf" => "pdf",
         "docx" => "docx",
         _ => "md",
@@ -972,6 +974,7 @@ pub fn export_meeting_to_dir(
     let content = match ext {
         "json" => serde_json::to_string_pretty(meeting).map_err(|e| e.to_string())?,
         "txt" => plain_text_body(),
+        "srt" | "vtt" => crate::subtitles::render(&meeting.segments, ext == "vtt")?,
         _ => {
             let mut s = format!(
                 "# {}\n\n- **Date:** {}\n- **Duration:** {}\n- **Transcription:** {} (`{}`)\n- **Diarization:** {}\n\n",
@@ -1161,7 +1164,7 @@ pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCap
             "Checking audio devices in the background. You can still use saved meetings.".into()
         } else if has_mic {
             format!(
-                "Native cpal microphone capture (16 kHz mono WAV), Local Whisper transcription, WeSpeaker ONNX diarization, and Local GGUF LLM summaries are ready.{active_desc} Only system audio loopback (ScreenCaptureKit) remains unlinked."
+                "Native cpal microphone capture (16 kHz mono WAV), Local Whisper transcription, WeSpeaker ONNX diarization, and Local GGUF LLM summaries are ready.{active_desc} Use Record Teams + Mic on macOS to include Microsoft Teams desktop audio."
             )
         } else {
             "No cpal microphone input device detected on this host. Connect an audio input or grant Microphone permission in System Settings > Privacy & Security > Microphone.".into()

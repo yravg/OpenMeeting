@@ -257,6 +257,7 @@ pub fn build_summary_prompt(
     summary_cfg: &SummaryConfig,
 ) -> String {
     let mut prompt = String::new();
+    prompt.push_str("Use only facts stated in the transcript. Never invent people, dates, decisions or tasks. Advice is not an assignment. For missing decisions or actions write None. Quote action owners and due dates exactly.\n");
     prompt.push_str(
         "Write the meeting summary now. Output the Markdown body only, starting with the first heading.\n",
     );
@@ -562,6 +563,38 @@ fn contains_real_timestamp(text: &str) -> bool {
     false
 }
 
+// Repeated decoder loops on quiet audio must not turn into meeting minutes.
+pub fn repetitive_audio(meeting: &Meeting) -> bool {
+    if meeting.audio_path.is_none() {
+        return false;
+    }
+    let lines: Vec<_> = meeting
+        .segments
+        .iter()
+        .map(|s| s.text.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let unique = lines.iter().collect::<std::collections::HashSet<_>>().len();
+    lines.len() >= 6 && unique * 3 <= lines.len()
+}
+
+fn supported_action(owner: &str, due: &str, segments: &[TranscriptSegment]) -> bool {
+    let owner = owner.trim_matches('*').to_lowercase();
+    let due = due.trim_matches('*').to_lowercase();
+    let unspecified = matches!(
+        due.as_str(),
+        "" | "—" | "-" | "tbd" | "n/a" | "not specified"
+    );
+    !owner.is_empty()
+        && segments.iter().any(|s| {
+            let text = s.text.to_lowercase();
+            (text.contains(&owner)
+                || (s.speaker_name.to_lowercase() == owner
+                    && (text.contains("i will") || text.contains("i'll"))))
+                && (unspecified || text.contains(&due))
+        })
+}
+
 /// Parses a raw model reply into the selected template's exact Markdown structure:
 /// - Only level-2 (`## `) headings start a new section (`###` stays inside the current section)
 /// - Any preamble before the first `## ` heading is discarded
@@ -572,6 +605,12 @@ pub fn parse_llm_summary_into_template(
     meeting: &Meeting,
     template: &SummaryTemplate,
 ) -> String {
+    if meeting.audio_path.is_some() && meeting.segments.len() == 1 {
+        let segment = &meeting.segments[0];
+        if segment.text.split_whitespace().count() < 16 && segment.text.chars().count() < 100 {
+            return format!("## Transcript excerpt\n\nOnly one short utterance was recognized. Check playback before using it as meeting notes.\n\n[{}] {}\n", segment.timestamp,segment.text);
+        }
+    }
     let mut parsed_sections: Vec<(String, String)> = Vec::new();
     let mut current_heading: Option<String> = None;
     let mut current_body = Vec::<String>::new();
@@ -712,7 +751,55 @@ pub fn parse_llm_summary_into_template(
                 let is_action_table =
                     lower_title.contains("action") || lower_title.contains("next");
 
-                let mut rows_written = 0usize;
+                // Prefer the original commitment to an inferred assignee or deadline.
+                let mut commitments = Vec::new();
+                if is_action_table && col_count == 5 && meeting.audio_path.is_some() {
+                    let mut joined = String::new();
+                    let mut offsets = Vec::new();
+                    for seg in &meeting.segments {
+                        offsets.push(joined.len());
+                        joined.push_str(seg.text.trim());
+                        joined.push(' ');
+                    }
+                    for sentence in joined
+                        .split_terminator(['.', '?', '!'])
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                    {
+                        let pos = sentence.as_ptr() as usize - joined.as_ptr() as usize;
+                        let seg = &meeting.segments
+                            [offsets.partition_point(|&i| i <= pos).saturating_sub(1)];
+                        let Some((name, task)) = sentence.trim().split_once(" will ") else {
+                            continue;
+                        };
+                        let owner = if name == "I" {
+                            seg.speaker_name.as_str()
+                        } else {
+                            name
+                        };
+                        if owner.is_empty()
+                            || owner.split_whitespace().count() > 2
+                            || !owner.starts_with(char::is_uppercase)
+                            || owner.starts_with("The ")
+                            || matches!(owner, "We" | "It" | "They" | "This" | "You" | "He" | "She")
+                        {
+                            continue;
+                        }
+                        let Some((action, due)) = task.rsplit_once(" by ") else {
+                            continue;
+                        };
+                        if action.is_empty() || due.is_empty() {
+                            continue;
+                        }
+                        let cells = [owner, action, due, sentence, seg.timestamp.as_str()]
+                            .map(|v| v.replace(['|', '\n'], " "));
+                        commitments.push(format!("| {} |\n", cells.join(" | ")));
+                    }
+                }
+
+                let mut rows_written = commitments.len();
+                md.push_str(&commitments.join(""));
+
                 if let Some(b) = body {
                     for line in b.lines().map(str::trim).filter(|l| !l.is_empty()) {
                         if line.starts_with('|') {
@@ -736,9 +823,25 @@ pub fn parse_llm_summary_into_template(
                             }
                             cells.truncate(col_count);
                             if is_action_table {
+                                if commitments
+                                    .iter()
+                                    .any(|row| row.starts_with(&format!("| {} |", cells[0])))
+                                {
+                                    continue;
+                                }
+                                if col_count >= 3
+                                    && !supported_action(&cells[0], &cells[2], &meeting.segments)
+                                {
+                                    continue;
+                                }
                                 let ts = find_reference_timestamp(line, &meeting.segments);
                                 if let Some(last) = cells.last_mut() {
-                                    if !contains_real_timestamp(last) {
+                                    if !contains_real_timestamp(last)
+                                        || !meeting
+                                            .segments
+                                            .iter()
+                                            .any(|seg| last.contains(&seg.timestamp))
+                                    {
                                         *last = ts;
                                     }
                                 }
@@ -746,6 +849,9 @@ pub fn parse_llm_summary_into_template(
                             md.push_str(&format!("| {} |\n", cells.join(" | ")));
                             rows_written += 1;
                         } else {
+                            if is_action_table {
+                                continue;
+                            }
                             let clean = line
                                 .trim_start_matches("- ")
                                 .trim_start_matches("* ")

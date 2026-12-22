@@ -668,6 +668,7 @@ pub struct LiveMicRecorder {
     pub active_device_name: String,
     pub level_bits: Arc<AtomicU32>,
     pub sample_count: Arc<AtomicU32>,
+    pub paused: Arc<AtomicBool>,
     pub active: Arc<AtomicBool>,
 }
 
@@ -735,6 +736,8 @@ impl LiveMicRecorder {
         let w_clone = writer.clone();
         let lvl_clone = level_bits.clone();
         let cnt_clone = sample_count.clone();
+        let paused = Arc::new(AtomicBool::new(false));
+        let pause_flag = paused.clone();
         let act_clone = active.clone();
 
         let err_fn = |err| {
@@ -742,7 +745,7 @@ impl LiveMicRecorder {
         };
 
         let handle_samples = move |mono: Vec<f32>| {
-            if !act_clone.load(Ordering::Relaxed) {
+            if pause_flag.load(Ordering::Relaxed) || !act_clone.load(Ordering::Relaxed) {
                 return;
             }
             let resampled = resample_linear(&mono, in_rate, VAD_SAMPLE_RATE_DEFAULT);
@@ -833,6 +836,7 @@ impl LiveMicRecorder {
             level_bits,
             sample_count,
             active,
+            paused,
         })
     }
 

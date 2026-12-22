@@ -171,6 +171,8 @@ pub struct RecordingsConfig {
     pub save_audio_recordings: bool,
     pub recording_start_notification: bool,
     pub default_mic_device: String,
+    #[serde(default)]
+    pub teams_on_manual_start: bool,
     pub default_system_device: String,
 }
 
@@ -1036,6 +1038,7 @@ impl AppData {
                 save_audio_recordings: true,
                 recording_start_notification: true,
                 default_mic_device: "System Default Microphone".into(),
+                teams_on_manual_start: false,
                 default_system_device: "System Default Output".into(),
             },
             transcription: {

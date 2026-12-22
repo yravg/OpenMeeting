@@ -145,8 +145,9 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(aboutHtml.includes('OpenMeeting'), 'About must show OpenMeeting');
     assert.ok(aboutHtml.includes('1.11.2'), 'About must display version 1.11.2');
     assert.ok(aboutHtml.includes('Rebuilt from the MIT-licensed Meetily (Zackriya Solutions) for more advanced customization'), 'About must show MIT-rebuild line');
+    for (const title of ['From Meetily','Added in OpenMeeting','Adapted from Meetrium']) assert.ok(aboutHtml.includes(title));
     assert.ok(aboutHtml.includes('MIT Attribution'), 'About must show MIT attribution');
-    assert.ok(aboutHtml.includes('ScreenCaptureKit') && aboutHtml.includes('unlinked'), 'About must truthfully disclose remaining unlinked capability');
+    assert.ok(aboutHtml.includes('ScreenCaptureKit') && aboutHtml.includes('Record Teams + Mic'), 'About must describe Teams capture scope');
     assert.ok(!aboutHtml.includes('Craft Anything'), 'About must not mention any build tool or generator');
 
     const navHtmlSimple = document.getElementById('sidebar-nav').innerHTML;
@@ -155,6 +156,18 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
     assert.ok(!navHtmlSimple.includes('Speaker Profiles'), 'Simple mode must hide Speaker Profiles');
     assert.ok(!navHtmlSimple.includes('Integrations & API'), 'Simple mode must hide Integrations & API');
 
+    const preview=vm.runInContext(`(()=>{
+      const old=ui.snapshot;
+      ui.snapshot={...old,is_recording:true,recording_meeting_id:old.data.meetings[0].id,
+        includes_teams:true,live_preview:{teams_signal:true,lines:[{at:4,speaker:'Guest',text:'Test <caption>'}]}};
+      const live=renderLivePage();
+      ui.snapshot.paused=true;
+      const paused=renderLivePage();
+      ui.snapshot=old;return [live,paused];
+    })()`,sandbox);
+    assert.ok(preview[0].includes('Guest') && preview[0].includes('[00:04]') && preview[0].includes('Test &lt;caption&gt;'));
+    assert.ok(preview[0].includes('Pause recording') && preview[1].includes('Resume recording'));
+    assert.ok(preview[0].includes('Mic + Teams'));
     // Verify Home is a distinct live/home workspace separate from Meeting Notes and includes the compact mode switcher
     const homeHtml = document.getElementById('main-content').innerHTML;
     assert.ok(homeHtml.includes('id="home-workspace"'), 'Default view must be distinct Home workspace');
@@ -226,7 +239,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
         'Built-in AI',
         'Offline, no API key needed',
         'Hosted AI',
-        'Managed cloud AI by Meetily',
+        'Configured cloud AI endpoint',
         'Custom',
         'OpenAI-compatible endpoint',
         'Ollama',
@@ -247,7 +260,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
       ]],
       ['pro', [
         'PRO Features',
-        'Unlock advanced features with a PRO license',
+        'Advanced features included with OpenMeeting',
         'Speaker Diarization',
         'Beta',
         'Meeting Detection',
@@ -256,7 +269,7 @@ test('DOM + real Rust IPC end-to-end: Simple/Full persistence, 5 Settings tabs, 
         'License Key',
         'Current License Key',
         'Unlock to edit',
-        'PRO License Active',
+        'OpenMeeting features active',
         'Your PRO features are currently active',
         'Time Remaining',
         'Generated On',
