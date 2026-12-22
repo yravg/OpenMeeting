@@ -435,7 +435,7 @@
     <div class="sidebar-footer">
       <button class="btn btn-record" id="btn-start-recording">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
-        <span>Start Recording</span>
+        <span id="recording-action-label">Start Recording</span>
       </button>
       <button class="btn btn-import" id="btn-import-audio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
@@ -1924,6 +1924,8 @@ function renderToast() {
 }
 
 function renderAll() {
+  const recordLabel = document.getElementById('recording-action-label');
+  if (recordLabel) recordLabel.textContent = ui.snapshot?.is_recording ? 'Stop Recording' : 'Start Recording';
   renderSidebarNav();
   renderSidebarMeetings();
   renderMain();
@@ -1937,7 +1939,14 @@ function openSettingsTab(tab) { ui.nav = 'settings'; ui.settingsTab = tab; ui.re
 function selectMeeting(id) { ui.nav = 'meetings'; ui.speakerFilter = null; ui.revealedLicenseKey = null; return callIpc('select_meeting', { id }); }
 function toggleEditSeg(id) { ui.editingSegId = ui.editingSegId === id ? null : id; renderTranscriptSlot(); }
 function onMeetingSearchInput(val) { ui.meetingSearch = val; renderTranscriptSlot(); }
+let recordingTransition = null;
 function toggleRecordingFlow() {
+  if (recordingTransition) return recordingTransition;
+  recordingTransition = changeRecordingState().finally(() => { recordingTransition = null; });
+  return recordingTransition;
+}
+
+function changeRecordingState() {
   if (ui.snapshot && ui.snapshot.is_recording) {
     clearInterval(window._micPoll);
     return callIpc('stop_recording', {});
