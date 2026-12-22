@@ -11,5 +11,5 @@ Preserve existing edits, keep summaries grounded in transcripts and respect manu
 Update this file and the handoff and push the working branch before passing work on.
 
 Teams capture needs the packaged macOS app. Test with synthetic fixtures first.
-Live Teams and microphone permissions are still unverified. Never join or capture an ongoing call for testing.
+Teams Echo and AirPods were verified on one Mac. Keep auto-start off unless explicitly enabled. Never join or capture an ongoing call for testing.
 See the handoff for local benchmarks and build commands.
