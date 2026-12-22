@@ -86,6 +86,7 @@ pub struct AppController {
     pub ollama_status: OllamaStatus,
     pub summary_cancel_flag: Arc<AtomicBool>,
     pub detection_state: MeetingDetectionState,
+    auto_start_blocked: bool,
     pub detected_since: Option<Instant>,
     pub absent_since: Option<Instant>,
     pub last_detection_poll: Option<Instant>,
@@ -146,6 +147,7 @@ impl AppController {
                 pending_end_seconds: None,
                 status_message: "Ready to poll NSWorkspace runningApplications.".into(),
             },
+            auto_start_blocked: false,
             detected_since: None,
             absent_since: None,
             last_detection_poll: None,
@@ -376,6 +378,12 @@ impl AppController {
         Ok((mid, active_device))
     }
 
+    fn suppress_auto_start(&mut self) {
+        self.auto_start_blocked = true;
+        self.detected_since = None;
+        self.detection_state.pending_start_seconds = None;
+    }
+
     pub fn poll_meeting_detection_tick(&mut self, force: bool) {
         let (check_interval, start_delay, end_delay) =
             clamped_detection_timings(&self.data.recordings);
@@ -401,7 +409,22 @@ impl AppController {
         self.last_detection_poll = Some(Instant::now());
         self.detection_state.last_checked_at = Some(Local::now().format("%H:%M:%S").to_string());
 
-        match poll_running_bundle_ids() {
+        self.process_detection(
+            poll_running_bundle_ids(),
+            check_interval,
+            start_delay,
+            end_delay,
+        );
+    }
+
+    fn process_detection(
+        &mut self,
+        bundles: Result<Vec<String>, String>,
+        check_interval: u32,
+        start_delay: u32,
+        end_delay: u32,
+    ) {
+        match bundles {
             Ok(bundles) => {
                 let matches =
                     classify_running_bundle_ids(&bundles, &self.data.recordings.ignored_apps);
@@ -415,6 +438,11 @@ impl AppController {
                 if !matches.is_empty() {
                     self.absent_since = None;
                     self.detection_state.pending_end_seconds = None;
+                    if self.auto_start_blocked && self.live_recorder.is_none() {
+                        self.detection_state.status_message =
+                            "Recording stopped. Auto-start paused until meeting apps close.".into();
+                        return;
+                    }
                     let since = *self.detected_since.get_or_insert_with(Instant::now);
                     let elapsed = since.elapsed().as_secs() as u32;
                     if self.live_recorder.is_none()
@@ -457,6 +485,7 @@ impl AppController {
                         );
                     }
                 } else {
+                    self.auto_start_blocked = false;
                     self.detected_since = None;
                     self.detection_state.pending_start_seconds = None;
                     if self.live_recorder.is_some()
@@ -708,6 +737,10 @@ impl AppController {
                 let Some(recorder) = self.live_recorder.take() else {
                     return self.err_resp(id, "No active recording to stop");
                 };
+                // The automatic stop runs only after a confirmed empty poll.
+                if self.data.pro.meeting_detection_enabled && self.absent_since.is_none() {
+                    self.suppress_auto_start();
+                }
                 let mid = self.recording_meeting_id.take();
                 match recorder.stop() {
                     Ok((wav_path, dur, size)) => {
@@ -1036,6 +1069,13 @@ impl AppController {
                     return self.err_resp(id, "Meeting not found");
                 };
 
+                if meeting_snapshot
+                    .segments
+                    .iter()
+                    .all(|s| matches!(s.text.trim(), "" | "[BLANK_AUDIO]"))
+                {
+                    return self.err_resp(id, "No transcript. Select an installed Local Whisper model in Settings > Transcription, then use Transcript > Re-transcribe.");
+                }
                 let result = if use_deterministic {
                     Ok(generate_template_summary(&meeting_snapshot, &tpl, &sum_cfg))
                 } else if sum_cfg.provider == "Built-in AI (Local LLM)"
@@ -1317,6 +1357,48 @@ impl AppController {
                 let preserve = self.data.pro.preserve_hand_labels_on_retranscribe;
                 let tcfg = self.data.transcription.clone();
                 if let Some(m) = self.data.meetings.iter_mut().find(|m| m.id == mid) {
+                    if m.segments.is_empty() && prov == "Local Whisper" {
+                        let Some(path) = m
+                            .audio_path
+                            .as_deref()
+                            .map(Path::new)
+                            .filter(|p| p.is_file())
+                        else {
+                            return self.err_resp(id, "No saved audio available for transcription");
+                        };
+                        let report = match transcribe_with_local_whisper(
+                            path,
+                            &self.data_dir,
+                            &tcfg.whisper_binary_path,
+                            &tcfg.whisper_models_dir,
+                            &model,
+                            &tcfg.language,
+                        ) {
+                            Ok(report) => report,
+                            Err(error) => return self.err_resp(id, error),
+                        };
+                        m.segments = report
+                            .chunks
+                            .into_iter()
+                            .filter(|ch| !ch.text.trim().is_empty())
+                            .enumerate()
+                            .map(|(i, ch)| TranscriptSegment {
+                                id: i as u64 + 1,
+                                timestamp: format_duration(ch.start_sec),
+                                audio_start_time: ch.start_sec,
+                                audio_end_time: ch.end_sec,
+                                speaker_key: "SPEAKER_00".into(),
+                                speaker_name: "Speaker 1".into(),
+                                text: ch.text,
+                                confidence: ch.confidence,
+                                hand_edited_speaker: false,
+                            })
+                            .collect();
+                        if m.segments.is_empty() {
+                            return self
+                                .err_resp(id, "Whisper detected no speech in this recording");
+                        }
+                    }
                     apply_retranscription(m, &prov, &model, preserve, &tcfg);
                     let base_clause = format!("Re-transcribed with {prov} ({model})");
                     if self.data.pro.diarization_enabled && !m.segments.is_empty() {
@@ -2420,5 +2502,45 @@ pub fn ensure_parent_dir(path: &Path) {
         if !parent.as_os_str().is_empty() {
             let _ = fs::create_dir_all(parent);
         }
+    }
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+
+    #[test]
+    fn no_summary_from_blank_audio() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctrl = AppController::new(tmp.path().to_owned());
+        let meeting = &mut ctrl.data.meetings[0];
+        meeting.segments.clear();
+        let mid = meeting.id.clone();
+        let response = ctrl.handle_request(IpcRequest {
+            id: 1,
+            cmd: "generate_summary".into(),
+            payload: serde_json::json!({"meeting_id":mid, "use_deterministic_fallback":true}),
+        });
+        assert!(response.error.unwrap().contains("No transcript"));
+    }
+
+    #[test]
+    fn manual_stop_blocks_repeated_detection_until_apps_exit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctrl = AppController::new(tmp.path().to_owned());
+        ctrl.data.recordings.auto_record_start_enabled = true;
+        ctrl.data.recordings.ignored_apps.clear();
+        let teams = || Ok(vec!["com.microsoft.teams2".to_string()]);
+        ctrl.process_detection(teams(), 1, 25, 60);
+        assert!(ctrl.detection_state.pending_start_seconds.is_some());
+        ctrl.suppress_auto_start();
+        for poll in [teams(), Err("poll failed".into()), teams()] {
+            ctrl.process_detection(poll, 1, 25, 60);
+            assert!(ctrl.detection_state.pending_start_seconds.is_none());
+            assert!(ctrl.detected_since.is_none());
+        }
+        ctrl.process_detection(Ok(vec![]), 1, 25, 60);
+        ctrl.process_detection(teams(), 1, 25, 60);
+        assert_eq!(ctrl.detection_state.pending_start_seconds, Some(25));
     }
 }

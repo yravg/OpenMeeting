@@ -1152,6 +1152,14 @@ mod tests {
         );
         assert_eq!(r3.status, "ready");
         assert!(r3.model_valid_gguf);
+        let recovered = crate::llm::check_llama_readiness(
+            &bin.to_string_lossy(),
+            &models.to_string_lossy(),
+            "missing.gguf",
+        );
+        assert_eq!(recovered.status, "ready");
+        assert_eq!(recovered.model_path, r3.model_path);
+        assert!(recovered.message.contains("missing.gguf"));
     }
 
     #[test]

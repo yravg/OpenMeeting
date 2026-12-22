@@ -226,7 +226,7 @@ pub fn parse_whisper_json(
     let mut chunks = Vec::new();
     for entry in root.transcription {
         let text = entry.text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || text == "[BLANK_AUDIO]" {
             continue;
         }
         let from = parse_whisper_timestamp(&entry.timestamps.from).unwrap_or(0.0);

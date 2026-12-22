@@ -32,7 +32,14 @@ pub fn default_llama_models_dir() -> String {
 }
 
 pub fn default_gguf_model_name() -> String {
-    let dir = PathBuf::from(default_llama_models_dir());
+    preferred_gguf(&list_installed_gguf_models(Path::new(
+        &default_llama_models_dir(),
+    )))
+    .unwrap_or("Qwen2.5-1.5B-Instruct-Q4_K_M.gguf")
+    .to_owned()
+}
+
+fn preferred_gguf(models: &[InstalledGgufModel]) -> Option<&str> {
     let preferred = [
         "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
         "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
@@ -41,19 +48,15 @@ pub fn default_gguf_model_name() -> String {
         "Qwen3.5-4B-Q4_K_M.gguf",
         "gemma-3-1b-it-Q8_0.gguf",
     ];
-    for name in preferred {
-        let (valid, _) = verify_gguf_model(&dir.join(name));
-        if valid {
-            return name.to_string();
-        }
-    }
-    if let Some(first) = list_installed_gguf_models(&dir)
+    preferred
         .into_iter()
-        .find(|m| m.valid_gguf)
-    {
-        return first.name;
-    }
-    "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf".to_string()
+        .find(|name| models.iter().any(|m| m.valid_gguf && m.name == *name))
+        .or_else(|| {
+            models
+                .iter()
+                .find(|m| m.valid_gguf)
+                .map(|m| m.name.as_str())
+        })
 }
 
 /// Verifies a local GGUF file has a real size (>= 1 MiB) and the `GGUF` 4-byte magic header.
@@ -111,10 +114,18 @@ pub fn check_llama_readiness(
     let dir = PathBuf::from(models_dir.trim());
     let installed_models = list_installed_gguf_models(&dir);
 
-    let model_file = if selected_model.trim().is_empty() {
-        default_gguf_model_name()
+    let selected = selected_model.trim();
+    let model_file = if selected.is_empty() || !dir.join(selected).is_file() {
+        preferred_gguf(&installed_models)
+            .unwrap_or(selected)
+            .to_owned()
     } else {
-        selected_model.trim().to_string()
+        selected.to_owned()
+    };
+    let notice = if !selected.is_empty() && selected != model_file {
+        format!("Selected model {selected} is missing. Using installed model instead. ")
+    } else {
+        String::new()
     };
     let model_path = dir.join(&model_file);
     let binary_exists = bin.is_file();
@@ -150,7 +161,7 @@ pub fn check_llama_readiness(
         (
             "ready".to_string(),
             format!(
-                "Local LLM ready: {} ({:.1} MB) via {}",
+                "{notice}Local LLM ready: {} ({:.1} MB) via {}",
                 model_file,
                 model_size_bytes as f64 / (1024.0 * 1024.0),
                 bin.display()
@@ -802,7 +813,7 @@ pub fn generate_local_llm_summary(
         Path::new(&readiness.model_path),
         &prompt,
         512,
-        summary_cfg.cancel_drain_timeout_secs,
+        summary_cfg.cancel_drain_timeout_secs.max(180),
         cancel_flag,
     )?;
 
