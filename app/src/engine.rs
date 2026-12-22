@@ -1103,9 +1103,43 @@ pub fn check_model_readiness(whisper_models_dir: &Path) -> Vec<ModelReadiness> {
     ]
 }
 
+// CoreAudio can block indefinitely while a Bluetooth device changes state.
+// Never wait for it when building an IPC response. Keep one scan in flight.
+fn cached_audio_devices() -> Option<(Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>)> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Scan {
+        pending: bool,
+        completed: Option<Instant>,
+        devices: Option<(Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>)>,
+    }
+    static CACHE: OnceLock<Mutex<Scan>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut scan = cache.lock().ok()?;
+    if !scan.pending
+        && scan
+            .completed
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+    {
+        scan.pending = true;
+        std::thread::spawn(move || {
+            let devices = (enumerate_input_devices(), enumerate_output_devices());
+            if let Ok(mut scan) = cache.lock() {
+                scan.devices = Some(devices);
+                scan.completed = Some(Instant::now());
+                scan.pending = false;
+            }
+        });
+    }
+    scan.devices.clone()
+}
+
 pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCapability {
-    let mic_device_details = enumerate_input_devices();
-    let output_device_details = enumerate_output_devices();
+    let devices = cached_audio_devices();
+    let scanning = devices.is_none();
+    let (mic_device_details, output_device_details) = devices.unwrap_or_default();
     let mic_devices: Vec<String> = mic_device_details.iter().map(|d| d.name.clone()).collect();
     let system_devices: Vec<String> = output_device_details
         .iter()
@@ -1123,7 +1157,9 @@ pub fn probe_capture_capability(active_mic_device: Option<String>) -> CaptureCap
         mic_device_details,
         output_device_details,
         active_mic_device,
-        status_message: if has_mic {
+        status_message: if scanning {
+            "Checking audio devices in the background. You can still use saved meetings.".into()
+        } else if has_mic {
             format!(
                 "Native cpal microphone capture (16 kHz mono WAV), Local Whisper transcription, WeSpeaker ONNX diarization, and Local GGUF LLM summaries are ready.{active_desc} Only system audio loopback (ScreenCaptureKit) remains unlinked."
             )
