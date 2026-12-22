@@ -372,8 +372,13 @@ pub fn transcribe_with_local_whisper(
                 "-ojf",
                 "-of",
                 &out_prefix.to_string_lossy(),
-                // Keep segment timestamps for captions, source interleaving and citations.
-                "-np",
+                // Keep single-utterance decoding for very short clips. Longer
+                // recordings need segment timestamps to interleave both sources.
+                if all_samples.len() <= 5 * VAD_SAMPLE_RATE_DEFAULT as usize {
+                    "-nt"
+                } else {
+                    "-np"
+                },
             ])
             .output()
             .map_err(|e| {
