@@ -684,13 +684,16 @@ impl LiveMicRecorder {
             .filter(|s| !s.is_empty() && *s != "System Default Microphone");
 
         let device = if let Some(target_name) = requested {
-            let devs = host
-                .input_devices()
+            #[cfg(target_os = "macos")]
+            let devs = host.devices();
+            #[cfg(not(target_os = "macos"))]
+            let devs = host.input_devices();
+            let devs = devs
                 .map_err(|e| format!("Failed to enumerate audio input devices: {e}"))?;
             let mut matched = None;
             for d in devs {
                 if let Ok(n) = d.name() {
-                    if n == target_name {
+                    if n == target_name && d.default_input_config().is_ok() {
                         matched = Some(d);
                         break;
                     }
@@ -871,6 +874,107 @@ impl LiveMicRecorder {
     }
 }
 
+// CPAL 0.15 creates an AudioUnit for every device during capability probing.
+// Reading HAL properties avoids opening unrelated devices (including stale Bluetooth routes).
+#[cfg(target_os = "macos")]
+fn mac_devices(input: bool) -> Vec<crate::models::AudioDeviceInfo> {
+    use core_foundation::{
+        base::TCFType,
+        string::{CFString, CFStringRef},
+    };
+    use coreaudio_sys::*;
+    use std::{mem::size_of, ptr::null};
+
+    let global = kAudioObjectPropertyScopeGlobal;
+    let system = kAudioObjectSystemObject;
+    let addr = |selector, scope| AudioObjectPropertyAddress {
+        mSelector: selector,
+        mScope: scope,
+        mElement: kAudioObjectPropertyElementMain,
+    };
+    // The caller must match the selector to the POD output type.
+    unsafe fn read<T>(id: u32, property: AudioObjectPropertyAddress, out: &mut [T]) -> bool {
+        let mut bytes = std::mem::size_of_val(out) as u32;
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                id,
+                &property,
+                0,
+                null(),
+                &mut bytes,
+                out.as_mut_ptr().cast(),
+            )
+        };
+        status == 0 && bytes as usize == std::mem::size_of_val(out)
+    }
+    let devices = addr(kAudioHardwarePropertyDevices, global);
+    let mut size = 0;
+    let mut results = Vec::new();
+    // HAL returns an array of AudioObjectIDs, then a single default ID and
+    // a stream description and owned CFString per matching device.
+    unsafe {
+        if AudioObjectGetPropertyDataSize(system, &devices, 0, null(), &mut size) != 0 || size == 0
+        {
+            return results;
+        }
+        let mut ids = vec![0u32; size as usize / size_of::<u32>()];
+        if !read(system, devices, &mut ids) {
+            return results;
+        }
+        let (scope, selector) = if input {
+            (
+                kAudioObjectPropertyScopeInput,
+                kAudioHardwarePropertyDefaultInputDevice,
+            )
+        } else {
+            (
+                kAudioObjectPropertyScopeOutput,
+                kAudioHardwarePropertyDefaultOutputDevice,
+            )
+        };
+        let mut default = [0u32];
+        read(system, addr(selector, global), &mut default);
+        for id in ids {
+            let mut format: [AudioStreamBasicDescription; 1] = std::mem::zeroed();
+            if !read(
+                id,
+                addr(kAudioDevicePropertyStreamFormat, scope),
+                &mut format,
+            ) || format[0].mChannelsPerFrame == 0
+            {
+                continue;
+            }
+            let mut raw: [CFStringRef; 1] = [null()];
+            if !read(id, addr(kAudioObjectPropertyName, global), &mut raw) || raw[0].is_null() {
+                continue;
+            }
+            let name = CFString::wrap_under_create_rule(raw[0]).to_string();
+            if name.trim().is_empty() || results.iter().any(|d| d.name == name) {
+                continue;
+            }
+            results.push(crate::models::AudioDeviceInfo {
+                name,
+                sample_rate: Some(format[0].mSampleRate as u32),
+                channels: Some(format[0].mChannelsPerFrame as u16),
+                is_default: id == default[0],
+                is_input: input,
+            });
+        }
+    }
+    results
+}
+
+#[cfg(target_os = "macos")]
+pub fn enumerate_input_devices() -> Vec<crate::models::AudioDeviceInfo> {
+    mac_devices(true)
+}
+
+#[cfg(target_os = "macos")]
+pub fn enumerate_output_devices() -> Vec<crate::models::AudioDeviceInfo> {
+    mac_devices(false)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn enumerate_input_devices() -> Vec<crate::models::AudioDeviceInfo> {
     let host = cpal::default_host();
     let default_name = host.default_input_device().and_then(|d| d.name().ok());
@@ -902,6 +1006,7 @@ pub fn enumerate_input_devices() -> Vec<crate::models::AudioDeviceInfo> {
     out
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn enumerate_output_devices() -> Vec<crate::models::AudioDeviceInfo> {
     let host = cpal::default_host();
     let default_name = host.default_output_device().and_then(|d| d.name().ok());

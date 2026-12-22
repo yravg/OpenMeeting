@@ -2241,6 +2241,8 @@ version = "1.11.2"
 dependencies = [
  "block2",
  "chrono",
+ "core-foundation",
+ "coreaudio-sys",
  "cpal",
  "dirs",
  "global-hotkey",
