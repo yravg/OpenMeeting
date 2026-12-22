@@ -625,7 +625,16 @@ fn duplicate_action(row: &str, cells: &[String]) -> bool {
             &parts[0].to_lowercase(),
             &cells[0].to_lowercase(),
         ) <= 0.20;
-    (same_owner || related) && !task.is_empty() && task.is_subset(&other)
+    // The model may shorten an action to its object while quoting the
+    // complete commitment. Require the source quote before dropping it.
+    let abbreviated = same_owner
+        && !other.is_empty()
+        && other.is_subset(&task)
+        && parts.get(3).zip(cells.get(3)).is_some_and(|(source, quote)| {
+            let words = significant(source);
+            words.len() >= 3 && words.is_subset(&significant(quote))
+        });
+    abbreviated || ((same_owner || related) && !task.is_empty() && task.is_subset(&other))
 }
 
 #[test]
@@ -634,6 +643,12 @@ fn echo_duplicate_does_not_hide_distinct_tasks() {
     let task = |action: &str| vec!["Alice".into(), action.into(), "Friday".into()];
     assert!(duplicate_action(row, &task("Send shipping plan by Friday")));
     assert!(!duplicate_action(row, &task("Send inspection report")));
+    let cited = "| Alice | send the shipping plan | Friday | Alice will send the shipping plan by Friday | 00:10 |";
+    let mut short = task("Shipping plan");
+    short.push("Host: Alice will send the shipping plan by Friday.".into());
+    assert!(duplicate_action(cited, &short));
+    short[3] = "Alice will review the shipping plan by Friday.".into();
+    assert!(!duplicate_action(cited, &short));
 }
 
 /// Parses a raw model reply into the selected template's exact Markdown structure:
